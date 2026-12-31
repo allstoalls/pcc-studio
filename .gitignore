@@ -1,0 +1,9 @@
+.venv/
+build/
+dist/
+*.app/
+*.xcframework/
+*.pyc
+__pycache__/
+.pytest_cache/
+.DS_Store
