@@ -266,6 +266,7 @@ final class StudioModel: ObservableObject {
         if accepted {
             running = true
             status = "Running"
+            elapsed = ""
             if mode == 1 { line = "" }
             if script { console = "" }
         } else { problem = "The engine is busy or this script exceeds 1 MiB." }

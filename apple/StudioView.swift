@@ -193,7 +193,7 @@ struct StudioView: View {
                 Image(systemName: "terminal").foregroundStyle(.mint)
                 Text("Console").font(.system(size: 14, weight: .semibold))
                 Spacer()
-                if model.running { ProgressView().controlSize(.small) }
+                if model.running && model.pausedLine == nil { ProgressView().controlSize(.small) }
                 Text(model.status).foregroundStyle(model.status == "Error" ? Color.orange : Color.mint)
                 if !model.elapsed.isEmpty { Text(model.elapsed).foregroundStyle(.white.opacity(0.6)) }
                 icon("arrow.counterclockwise", "Reset console and variables") { model.submit(2) }.disabled(model.running)
@@ -203,7 +203,7 @@ struct StudioView: View {
                 Divider().overlay(.white.opacity(0.07))
                 ScrollViewReader { proxy in
                     ScrollView {
-                        Text(model.console.isEmpty ? (model.running ? "Executing…" : "Ready") : model.console)
+                        Text(model.console.isEmpty ? (model.pausedLine != nil ? "Paused" : (model.running ? "Executing…" : "Ready")) : model.console)
                             .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                             .accessibilityIdentifier("output").foregroundStyle(.white.opacity(0.9))
                         Color.clear.frame(height: 1).id("bottom")

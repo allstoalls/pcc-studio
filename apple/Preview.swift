@@ -87,7 +87,16 @@ struct ResultPreview: View {
             }
         }
         .frame(minHeight: compact ? 142 : 170, maxHeight: .infinity)
-        .accessibilityLabel(data.metric)
+        .accessibilityRepresentation {
+            // The line, point and fill describe the same observation.
+            // Reading the marks separately would triple the spoken total.
+            VStack {
+                Text(data.metric).accessibilityAddTraits(.isHeader)
+                ForEach(data.points) { point in
+                    Text(point.key + ", " + number(point.value))
+                }
+            }
+        }
     }
 
     private func report(_ data: Series) -> some View {
