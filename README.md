@@ -114,11 +114,13 @@ The worker accepts a regular PNG up to 16 MiB, 8192 pixels per dimension
 and 24 million pixels in total. It discards the previous figure on a new
 run. Debug and interactive submissions do not collect image files.
 
-A local Mac build with the NumPy 2.4.4 sources, generated configuration
-and two PCC extensions for the core and linear algebra packages can run
-`import numpy as np` and `print(np.array([1, 2, 3]) + 1)` in a script.
-Other modules such as FFT and random require their own extensions. The
-plain build does not install NumPy. Native Matplotlib support is tracked
+The Mac NumPy check uses the 2.4.4 sources, generated configuration and
+the PCC extensions for core, linear algebra, FFT and random. Build all of
+them with the matching PCC headers. In particular, the date API must be
+initialized before `np.arange` can inspect its arguments. In the console
+enter `import numpy as np` and then `np.arange(5) ** 2`. The result should
+be `array([ 0,  1,  4,  9, 16])`. The plain build does not install NumPy.
+Native Matplotlib support is tracked
 in [PCC issue 406](https://github.com/allstoalls/pcc/issues/406).
 
 ## Local build
@@ -181,7 +183,8 @@ a binary. To locate a failing import, run the checks below in order.
 
 Each command includes the preceding checks. The first adds a singleton
 using zero-argument `super().__new__`. The second imports NumPy 2.4.4 and
-checks range construction, integer powers, a linear solve and array addition.
+checks numeric and date ranges, integer powers, FFT, seeded random integers,
+a linear solve and array addition. It also uses the persistent console.
 The last plots an array using Matplotlib and checks
 that the worker accepted the image from `savefig("figure.png")`. If both
 packages are installed together, pass just that site for the last check.

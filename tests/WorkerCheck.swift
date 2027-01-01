@@ -120,6 +120,10 @@ struct WorkerCheck {
                 import numpy as np
                 assert np.__version__ == "2.4.4", np.__version__
                 assert (np.arange(5) ** 2).tolist() == [0, 1, 4, 9, 16]
+                dates = np.arange("2026-01-01", "2026-01-03", dtype="datetime64[D]")
+                assert str(dates[1]) == "2026-01-02"
+                assert np.fft.fft([1., 0., 0., 0.]).tolist() == [1 + 0j] * 4
+                assert np.random.default_rng(42).integers(10, size=4).tolist() == [0, 7, 6, 4]
                 answer = np.linalg.solve(np.array([[2., 0.], [0., 4.]]), np.array([6., 8.]))
                 assert answer.tolist() == [3.0, 2.0]
                 print("Array", (np.array([1, 2, 3]) + 1).tolist())
@@ -127,7 +131,7 @@ struct WorkerCheck {
             try await submit("import numpy as np", 0, "", paths: sites, seconds: 60)
             try await submit("np.__version__", 0, "2.4.4", paths: sites)
             try await submit("(np.arange(5) ** 2).tolist()", 0, "[0, 1, 4, 9, 16]", paths: sites)
-            try await submit("np.arange(5) ** 2", 0, "array(", paths: sites)
+            try await submit("np.arange(5) ** 2", 0, "array([ 0,  1,  4,  9, 16])", paths: sites)
             print("NumPy 2.4.4 worker and persistent console checks passed")
             if onlyNumPy { return }
             try await check("""
