@@ -1,15 +1,49 @@
 # PCC Studio
 
-A native workspace for running local Python programs. Open a built-in
-example to see its result. Switch between the chart, table and source.
-The editor saves a new copy when you change an example. Personal files
-run only when requested.
+The standalone Mac application runs its workspace and native controls in PCC.
+Its entry, standard library, console and execution engine are compiled by PCC.
+The signed application carries the desktop modules as Python sources. PCC
+loads them at startup and calls AppKit through the Objective-C runtime.
+There is no separate UI framework or embedded CPython in this build.
 
-Studio uses [PCC](https://github.com/allstoalls/pcc) for execution and
-[pcc-gui](https://github.com/allstoalls/pcc-gui) for the application lifecycle,
-surface state and native display updates. The host uses SwiftUI, AppKit,
-UIKit and Charts. The compiled engine includes PCC's own dynamic Python
-evaluator. It does not load CPython or use a server.
+## Standalone Mac app
+
+Use adjacent [PCC](https://github.com/allstoalls/pcc) and
+[pcc-gui](https://github.com/allstoalls/pcc-gui) checkouts on Apple silicon.
+Set `PCC_GUI_ROOT` for a different GUI checkout. A compatible PCC runtime
+archive must be available to the compiler. To build and verify locally, run
+
+```sh
+uv run python tools/package_pcc_studio.py --out "build/native/PCC Studio.app"
+"build/native/PCC Studio.app/Contents/MacOS/PCCStudio" --check-window
+```
+
+Use a fresh output directory. To package an existing compiled entry,
+add `--engine /path/to/compiled-pcc_studio_native`. Add
+`--package-site /absolute/path/to/site-packages` to include a trusted PCC
+package tree. Run `--check-window` with the default example only, since it
+executes that example. It exercises real native controls, per-tab selection,
+undo, Run, Console, Stop, and a NumPy operation if installed.
+
+Use Command-O for a file and Command-Shift-O for a project. A project
+expands one directory at a time. Command-B resolves a Python definition,
+including simple imports and aliases. Command-Return runs the editor buffer
+in its own PCC process. A second persistent process owns the console.
+Command-Shift-I invokes the native `pcc1` compiler on the current source as
+a Python library. Set `PCC1` to its absolute path if necessary. The Preview
+pane accepts a working directory's `figure.png`. The app runs trusted code
+with the user's permissions.
+
+The earlier hosted Mac and iOS app remains a reference while the standalone
+workspace gains parity. The hosted debugger, split panes, project-wide
+rename UI, session restoration and mobile host are still separate.
+
+## Hosted application reference
+
+The hosted build below uses SwiftUI, AppKit, UIKit and Charts. It shares
+the PCC script runner, persistent console and Python evaluator with the
+standalone application. Keep the hosted implementation and its tests until
+the native replacement has passed the same workflows.
 
 ## Browse a project
 
