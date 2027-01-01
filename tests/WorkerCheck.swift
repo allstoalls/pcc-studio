@@ -90,6 +90,9 @@ struct WorkerCheck {
             try await check("""
                 import numpy as np
                 assert np.__version__ == "2.4.4", np.__version__
+                assert (np.arange(5) ** 2).tolist() == [0, 1, 4, 9, 16]
+                answer = np.linalg.solve(np.array([[2., 0.], [0., 4.]]), np.array([6., 8.]))
+                assert answer.tolist() == [3.0, 2.0]
                 print("Array", (np.array([1, 2, 3]) + 1).tolist())
                 """, 0, "Array [2, 3, 4]", limit: 60, extraPaths: sites)
             print("NumPy 2.4.4 worker check passed")

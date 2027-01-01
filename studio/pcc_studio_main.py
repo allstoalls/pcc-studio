@@ -7,15 +7,28 @@ The dynamic library is bundled with the app and contains only the UI host.
 # Dynamically entered programs have no static import graph of their own.
 # Link the standard library providers into the executable so the ordinary
 # importer can find them even in an empty workspace.
+import abc
+import argparse
+import array
+import ast
 import atexit
+import base64
+import calendar
 import collections.abc
 import contextlib
+import contextvars
+import ctypes
 import dataclasses
+import datetime
+import decimal
 import difflib
+import fractions
 import functools
 import gc
 import gzip
+import hashlib
 import importlib.machinery
+import importlib.resources
 import importlib.util
 import inspect
 import itertools
@@ -27,6 +40,7 @@ import numbers
 import operator
 import os
 import pathlib
+import platform
 import pprint
 import re
 import shlex
@@ -34,10 +48,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import traceback
 import types
+import urllib.parse
+import uuid
 import warnings
 import weakref
 

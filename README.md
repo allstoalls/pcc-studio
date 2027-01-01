@@ -91,8 +91,17 @@ permissions. A separate worker provides no security sandbox.
 For a trusted local package directory, set `PCC_STUDIO_PACKAGE_SITE` to its
 absolute path before launching Studio. Enable **Use installed modules** in
 Environment. The project directory comes first, followed by the workspace
-libraries and the selected site. The setting applies to user scripts and
-the console. Compiled dependencies need PCC-compatible extensions.
+libraries, the selected site and any packaged modules. The setting applies
+to user scripts and the console. Compiled dependencies need PCC-compatible
+extensions.
+
+To make a local Mac build usable without a shell environment, pass
+`--package-site /absolute/path/to/site-packages` to `tools/package_studio.py`.
+The packager copies the staged directory to the app resources, then signs
+the app. It rejects links and files with foreign extension names. Prepare a
+trusted directory outside the bundle. Include the package sources, generated
+configuration, data, licenses and PCC-built extensions for the target.
+The packager does not resolve dependencies or convert foreign binaries.
 
 Run gives each script a temporary directory and sets `MPLBACKEND=Agg`
 and a private `MPLCONFIGDIR`. A successful script can write `figure.png`
@@ -101,10 +110,12 @@ The worker accepts a regular PNG up to 16 MiB, 8192 pixels per dimension
 and 24 million pixels in total. It discards the previous figure on a new
 run. Debug and interactive submissions do not collect image files.
 
-The image path can be tested separately from scientific imports. Running
-unmodified Matplotlib with NumPy 2.4.4 in the dynamic evaluator is still
-being verified in [PCC issue 406](https://github.com/allstoalls/pcc/issues/406).
-Studio does not bundle either package.
+A local Mac build with the NumPy 2.4.4 sources, generated configuration
+and two PCC extensions for the core and linear algebra packages can run
+`import numpy as np` and `print(np.array([1, 2, 3]) + 1)` in a script.
+Other modules such as FFT and random require their own extensions. The
+plain build does not install NumPy. Native Matplotlib support is tracked
+in [PCC issue 406](https://github.com/allstoalls/pcc/issues/406).
 
 ## Local build
 
@@ -166,6 +177,7 @@ a binary. To locate a failing import, run the checks below in order.
 
 Each command includes the preceding checks. The first adds a singleton
 using zero-argument `super().__new__`. The second imports NumPy 2.4.4 and
-adds one to an array. The last plots an array using Matplotlib and checks
+checks range construction, integer powers, a linear solve and array addition.
+The last plots an array using Matplotlib and checks
 that the worker accepted the image from `savefig("figure.png")`. If both
 packages are installed together, pass just that site for the last check.

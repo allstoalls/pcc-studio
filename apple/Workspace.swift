@@ -119,12 +119,18 @@ final class StudioModel: ObservableObject {
     private var analysis: Task<Void, Never>?
     private var libraryFolder: URL { folder.appendingPathComponent("Libraries", isDirectory: true) }
     private var projectPaths: [String] {
-        guard !example, !bundled, !check else { return [] }
-        var paths = [externalFiles[name]?.deletingLastPathComponent().path ?? folder.path]
+        guard !check else { return [] }
+        var paths: [String] = []
+        if !example && !bundled {
+            paths.append(externalFiles[name]?.deletingLastPathComponent().path ?? folder.path)
+        }
         if librariesEnabled {
-            if !libraries.isEmpty { paths.append(libraryFolder.path) }
+            if !example && !bundled && !libraries.isEmpty { paths.append(libraryFolder.path) }
             if let site = ProcessInfo.processInfo.environment["PCC_STUDIO_PACKAGE_SITE"], site.hasPrefix("/") {
                 paths.append(site)
+            }
+            if let packages = Bundle.main.url(forResource: "site-packages", withExtension: nil) {
+                paths.append(packages.path)
             }
         }
         return paths
