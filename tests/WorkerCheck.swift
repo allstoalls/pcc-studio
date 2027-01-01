@@ -67,7 +67,36 @@ struct WorkerCheck {
         try await check("while True:\n    pass", 2, "", limit: 1)
         try await check("print('recovered')", 0, "recovered")
         precondition(worker.figure == nil)
-        print("PCC worker, image transport and recovery checks passed")
+        let terminal = ConsoleProcess(executable: executable)
+        defer { terminal.close() }
+        func submit(_ text: String, _ expected: Int64, _ output: String, paths: [String] = [],
+                    seconds: Int = 10) async throws {
+            let (result, code): (String, Int64) = try await withCheckedThrowingContinuation { continuation in
+                do {
+                    try terminal.run(text, seconds: seconds, paths: paths) { result, code in
+                        continuation.resume(returning: (result, code))
+                    }
+                } catch { continuation.resume(throwing: error) }
+            }
+            guard code == expected && (output.isEmpty || result.contains(output)) else {
+                print("Unexpected console result", code, result.prefix(500))
+                exit(1)
+            }
+        }
+        try await submit("n = 41", 0, "")
+        try await submit("n + 1", 0, "42")
+        try await submit("raise ValueError('not fatal')", 1, "not fatal")
+        try await submit("print('世界', n)", 0, "世界 41")
+        try await submit("import os; os._exit(23)", 1, "status 23")
+        try await submit("n", 1, "NameError")
+        try await submit("import time; time.sleep(30)", 2, "reset", seconds: 1)
+        try await submit("2 + 3", 0, "5")
+        try await submit("n = 12", 0, "")
+        try await submit("n", 1, "NameError", paths: [library.path])
+        try await submit("import worker_fixture", 0, "", paths: [library.path])
+        try await submit("worker_fixture.times(21)", 0, "42", paths: [library.path])
+        terminal.close()
+        print("PCC worker, console, image transport and recovery checks passed")
         if CommandLine.arguments.count > 2 {
             try await check("""
                 class Token:
@@ -95,7 +124,11 @@ struct WorkerCheck {
                 assert answer.tolist() == [3.0, 2.0]
                 print("Array", (np.array([1, 2, 3]) + 1).tolist())
                 """, 0, "Array [2, 3, 4]", limit: 60, extraPaths: sites)
-            print("NumPy 2.4.4 worker check passed")
+            try await submit("import numpy as np", 0, "", paths: sites, seconds: 60)
+            try await submit("np.__version__", 0, "2.4.4", paths: sites)
+            try await submit("(np.arange(5) ** 2).tolist()", 0, "[0, 1, 4, 9, 16]", paths: sites)
+            try await submit("np.arange(5) ** 2", 0, "array(", paths: sites)
+            print("NumPy 2.4.4 worker and persistent console checks passed")
             if onlyNumPy { return }
             try await check("""
                 import sys

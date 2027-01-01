@@ -188,7 +188,27 @@ def open_host():
     return dynamic_library_open(cstr("@executable_path/../Frameworks/PCCStudio.framework/PCCStudio"))
 
 
+def serve_console(paths):
+    """Run a serial PCC console in its own process until the window closes."""
+    session = StudioSession(0)
+    reader, writer = sys.stdin, sys.stdout
+    try:
+        while True:
+            request = reader.readline()
+            if not request:
+                return 0
+            source = json.loads(request)
+            session.run_project(source, paths, interactive=True)
+            reply = {"text": session.output.value, "status": 0 if session.status.value == "Finished" else 1}
+            writer.write(json.dumps(reply) + "\n")
+            writer.flush()
+    finally:
+        session.close()
+
+
 def main():
+    if len(sys.argv) >= 2 and sys.argv[1] == "--studio-console":
+        return serve_console(sys.argv[2:])
     if len(sys.argv) > 2 and sys.argv[1] in ("--run", "--studio-file"):
         source = sys.argv[2]
         if sys.argv[1] == "--studio-file":

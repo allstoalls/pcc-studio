@@ -137,6 +137,7 @@ final class StudioModel: ObservableObject {
     }
     #if os(macOS)
     private let process = ScriptProcess(executable: Bundle.main.executableURL!)
+    private let consoleProcess = ConsoleProcess(executable: Bundle.main.executableURL!)
     #endif
     private var savedBreakpoints: [String: Set<Int>] = [:]
     private var mounted = MountedSurface()
@@ -453,7 +454,13 @@ final class StudioModel: ObservableObject {
         }
         var accepted = false
         #if os(macOS)
-        if mode == 0 {
+        if mode == 2 { consoleProcess.close() }
+        if mode == 1 {
+            do {
+                try consoleProcess.run(request, seconds: runLimit, paths: projectPaths, completion: complete)
+                accepted = true
+            } catch { problem = error.localizedDescription; return }
+        } else if mode == 0 {
             guard request.utf8.count <= 1048576 else { problem = "Scripts are limited to 1 MiB."; return }
             do {
                 try process.run(request, seconds: runLimit, paths: projectPaths, completion: complete)
@@ -495,6 +502,7 @@ final class StudioModel: ObservableObject {
         status = "Stopping"
         #if os(macOS)
         process.stop()
+        consoleProcess.stop()
         #endif
         StudioBridge.shared.cancel()
     }
@@ -512,6 +520,7 @@ final class StudioModel: ObservableObject {
         saving?.cancel()
         #if os(macOS)
         process.close()
+        consoleProcess.close()
         #endif
         StudioBridge.shared.close()
     }

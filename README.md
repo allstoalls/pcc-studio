@@ -80,9 +80,13 @@ path to inspect output from a particular compiler.
   displays a bounded preview of values and main-script stack frames.
 
 Run only trusted programs. On Mac, Run starts a private copy of the PCC
-executable. Stop and the time limit can terminate a blocked script.
-Debug, console and iOS runs share the app process and stop cooperatively
-on Python trace events. They cannot interrupt a blocking native call.
+executable. The Mac console uses a separate persistent process. Variables
+and imported objects survive between submissions. Reset, a change of
+search paths, a stop or a worker failure starts a fresh namespace on the
+next submission. No previous commands are replayed. Stop and the time limit
+can terminate a blocked Mac script or console command. Debugging and iOS
+execution share the app process and stop cooperatively on Python trace
+events. They cannot interrupt a blocking native call.
 The time limit excludes debugger pauses. All modes share the user's file
 permissions. A separate worker provides no security sandbox.
 
