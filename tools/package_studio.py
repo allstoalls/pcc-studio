@@ -20,5 +20,9 @@ finally:
 if __name__ == "__main__":
     parser = options(__doc__, "org.allstoalls.pcc.studio")
     parser.add_argument("--program", type=Path, help="run this trusted source at launch")
-    package(parser.parse_args(), host=ROOT / "apple", module="PCCStudio",
+    args = parser.parse_args()
+    if not args.program:
+        args.url_scheme = args.url_scheme or ["pccstudio"]
+        args.document_type = args.document_type or ["public.python-script"]
+    package(args, host=ROOT / "apple", module="PCCStudio",
             callback="studio_commit", entry=ROOT / "studio" / "pcc_studio_main.py")

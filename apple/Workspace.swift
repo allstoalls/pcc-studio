@@ -60,7 +60,18 @@ final class StudioModel: ObservableObject {
     @Published var running = false
     @Published var problem: String?
     @Published var files = [String]()
-    @Published var tabs = [String]()
+    @Published var layout = DocumentLayout() { didSet { scheduleLayoutSave() } }
+    @Published var editor = EditorState()
+    @Published var documents = [String: EditorState]()
+    @Published var detached = Set<String>()
+    @Published var consoleRight = false { didSet { scheduleLayoutSave() } }
+    @Published var consoleOpen = true { didSet { scheduleLayoutSave() } }
+    @Published var sidebar = true { didSet { scheduleLayoutSave() } }
+    let dragScope = UUID().uuidString
+    weak var host: AppleApplication?
+    private var layoutTask: Task<Void, Never>?
+    private var incoming = [URL]()
+    private var shuttingDown = false
     @Published var name = "Focus week.py"
     @Published var preview = ""
     @Published var elapsed = ""
@@ -96,8 +107,17 @@ final class StudioModel: ObservableObject {
     #endif
     private var savedBreakpoints: [String: Set<Int>] = [:]
     private var mounted = MountedSurface()
-    private let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("PCC Studio", isDirectory: true)
+    private let folder: URL
+    private let defaults: UserDefaults
+    private var layoutKey: String { "workspace.v1." + folder.lastPathComponent }
+
+    init(directory: URL? = nil, defaults: UserDefaults = .standard) {
+        let custom = ProcessInfo.processInfo.environment["PCC_STUDIO_WORKSPACE"]
+        self.folder = directory ?? custom.map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("PCC Studio", isDirectory: true)
+        self.defaults = defaults
+    }
     private let check = CommandLine.arguments.contains("--studio-check")
     private var opened = false
     private var saving: Task<Void, Never>?
@@ -116,33 +136,66 @@ final class StudioModel: ObservableObject {
         if check { show(Example.all[0]); return }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            librariesEnabled = UserDefaults.standard.object(forKey: "useLibraries") as? Bool ?? true
+            librariesEnabled = defaults.object(forKey: "useLibraries") as? Bool ?? true
             try refresh()
-            let last = UserDefaults.standard.string(forKey: "lastDocument") ?? ""
-            if files.contains(last) { try read(last) }
-            else { show(Example.all[0]) }
+            restoreLayout()
+            if let last = layout.selected { try read(last) }
+            else if let last = defaults.string(forKey: "lastDocument"), files.contains(last) { try read(last) }
+            else if incoming.isEmpty { show(Example.all[0]) }
+            drainURLs()
         } catch { problem = error.localizedDescription }
     }
 
     private func refresh() throws {
         files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-            .filter { $0.hasSuffix(".py") }.sorted()
+            .filter { item in
+                guard item.hasSuffix(".py") else { return false }
+                let url = folder.appendingPathComponent(item)
+                let properties = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                return properties?.isRegularFile == true && properties?.isSymbolicLink != true
+            }.sorted()
         if FileManager.default.fileExists(atPath: libraryFolder.path) {
             libraries = try FileManager.default.contentsOfDirectory(atPath: libraryFolder.path)
                 .filter { $0.hasSuffix(".py") }.sorted()
         }
     }
 
-    private func read(_ filename: String) throws {
+    private func makeEditor(_ value: String, baseline: String? = nil) -> EditorState {
+        let buffer = EditorState()
+        buffer.text = value
+        buffer.baseline = baseline
+        buffer.onChange = { [weak self, weak buffer] value in
+            guard let self, let buffer else { return }
+            if self.editor === buffer { self.edit(value) }
+            else if self.documents.values.contains(where: { $0 === buffer }) {
+                buffer.text = value
+                self.scheduleSave()
+            }
+        }
+        return buffer
+    }
+
+    private func load(_ filename: String) throws -> EditorState {
+        if let buffer = documents[filename] { return buffer }
+        guard files.contains(filename) else { throw CocoaError(.fileNoSuchFile) }
         let value = try String(contentsOf: folder.appendingPathComponent(filename), encoding: .utf8)
+        let buffer = makeEditor(value, baseline: value)
+        documents[filename] = buffer
+        return buffer
+    }
+
+    private func read(_ filename: String) throws {
+        let next = try load(filename)
+        if !example && editor === next { showingSource = true; return }
         resetView()
         example = false
         name = filename
         breakpoints = savedBreakpoints[name] ?? []
-        if !tabs.contains(name) { tabs.append(name) }
-        source = value
+        layout.open(filename)
+        editor = next
+        source = next.text
         showingSource = true
-        UserDefaults.standard.set(name, forKey: "lastDocument")
+        defaults.set(name, forKey: "lastDocument")
     }
 
     private func resetView() {
@@ -167,6 +220,7 @@ final class StudioModel: ObservableObject {
         example = true
         showingSource = false
         name = item.name + ".py"
+        editor = makeEditor(item.source)
         source = item.source
         // Only the bundled examples run automatically.
         submit()
@@ -174,19 +228,33 @@ final class StudioModel: ObservableObject {
 
     func choose(_ filename: String) {
         guard !running, files.contains(filename), save() else { return }
+        if detached.contains(filename) {
+            _ = host?.routeWindow?("openWindow", filename)
+            return
+        }
         do { try read(filename) } catch { problem = error.localizedDescription }
     }
 
     func closeTab(_ filename: String) {
-        guard !running, save() else { return }
-        tabs.removeAll { $0 == filename }
-        if !example && filename == name {
-            if let last = tabs.last { choose(last) } else { show(Example.all[0]) }
-        }
+        guard !running, layout.all.contains(filename), save() else { return }
+        var next = layout
+        next.close(filename)
+        do {
+            for id in [next.first.selected, next.second.selected].compactMap({ $0 }) { _ = try load(id) }
+            layout = next
+            documents.removeValue(forKey: filename)
+            if !example && filename == name {
+                if let current = layout.selected { try read(current) }
+                else {
+                    defaults.removeObject(forKey: "lastDocument")
+                    show(Example.all[0])
+                }
+            }
+        } catch { problem = error.localizedDescription }
     }
 
     func add(_ value: String = "", preferredName: String = "") {
-        guard save() else { return }
+        guard !running, !bundled, save() else { return }
         resetView()
         example = false
         showingSource = true
@@ -197,6 +265,9 @@ final class StudioModel: ObservableObject {
            preferredName == (preferredName as NSString).lastPathComponent {
             name = preferredName
         }
+        editor = makeEditor(value)
+        documents[name] = editor
+        layout.open(name)
         source = value
         _ = save()
     }
@@ -206,7 +277,9 @@ final class StudioModel: ObservableObject {
             let url = try result.get()
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            let data = try handle.read(upToCount: 1048577) ?? Data()
             guard data.count <= 1024 * 1024, let value = String(data: data, encoding: .utf8)
             else { problem = "Choose a UTF-8 Python file up to 1 MiB."; return }
             add(value, preferredName: url.lastPathComponent)
@@ -224,8 +297,15 @@ final class StudioModel: ObservableObject {
             }
             name = filename
             example = false
+            documents[name] = editor
+            layout.open(name)
         }
+        editor.text = value
         source = value
+        scheduleSave()
+    }
+
+    private func scheduleSave() {
         if check { return }
         saving?.cancel()
         saving = Task {
@@ -236,12 +316,23 @@ final class StudioModel: ObservableObject {
 
     func save() -> Bool {
         saving?.cancel()
-        guard !bundled, !check, !example, opened else { return true }
+        guard !bundled, !check, opened else { return true }
         do {
-            try source.write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8)
-            if !files.contains(name) { try refresh() }
-            if !tabs.contains(name) { tabs.append(name) }
-            UserDefaults.standard.set(name, forKey: "lastDocument")
+            for (id, buffer) in documents where buffer.baseline != buffer.text {
+                let url = folder.appendingPathComponent(id)
+                if let baseline = buffer.baseline {
+                    guard try String(contentsOf: url, encoding: .utf8) == baseline else {
+                        throw ProjectError.conflict
+                    }
+                    try buffer.text.write(to: url, atomically: true, encoding: .utf8)
+                } else {
+                    try Data(buffer.text.utf8).write(to: url, options: .withoutOverwriting)
+                }
+                buffer.baseline = buffer.text
+                if !files.contains(id) { try refresh() }
+            }
+            if !example { defaults.set(name, forKey: "lastDocument") }
+            saveLayout()
             return true
         } catch {
             problem = error.localizedDescription
@@ -273,6 +364,7 @@ final class StudioModel: ObservableObject {
         let complete: (String, Int64) -> Void = { [weak self] text, result in
             guard let self else { return }
             self.running = false
+            defer { self.drainURLs() }
             self.pausedLine = nil
             self.elapsed = String(format: "%.0f ms", Date().timeIntervalSince(start) * 1000)
             if result != 3 {
@@ -344,7 +436,10 @@ final class StudioModel: ObservableObject {
     }
 
     func shutdown() {
+        shuttingDown = true
         analysis?.cancel()
+        layoutTask?.cancel()
+        saving?.cancel()
         #if os(macOS)
         process.close()
         #endif
@@ -373,6 +468,10 @@ final class StudioModel: ObservableObject {
         }
         saving?.cancel()
         try index.apply(updates, in: folder)
+        for (id, changed) in updates {
+            documents[id]?.baseline = changed
+            documents[id]?.text = changed
+        }
         if let changed = updates[name] { source = changed }
         index = ProjectIndex()
         scheduleCheck()
@@ -421,7 +520,7 @@ final class StudioModel: ObservableObject {
 
     func enableLibraries(_ enabled: Bool) {
         librariesEnabled = enabled
-        if !check { UserDefaults.standard.set(enabled, forKey: "useLibraries") }
+        if !check { defaults.set(enabled, forKey: "useLibraries") }
         submit(2)
     }
 
@@ -443,6 +542,136 @@ final class StudioModel: ObservableObject {
         try bytes.write(to: libraryFolder.appendingPathComponent(url.lastPathComponent), options: .withoutOverwriting)
         try refresh()
         enableLibraries(true)
+    }
+}
+
+private struct SavedWorkspace: Codable {
+    var layout: DocumentLayout
+    var sidebar, consoleOpen, consoleRight: Bool
+    var detached: [String]
+}
+
+extension StudioModel {
+    private func scheduleLayoutSave() {
+        layoutTask?.cancel()
+        guard opened, !bundled, !check, !shuttingDown else { return }
+        layoutTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            self?.saveLayout()
+        }
+    }
+
+    private func saveLayout() {
+        guard opened, !bundled, !check, !shuttingDown else { return }
+        let saved = SavedWorkspace(layout: layout, sidebar: sidebar, consoleOpen: consoleOpen,
+                                   consoleRight: consoleRight, detached: detached.sorted())
+        if let data = try? JSONEncoder().encode(saved) { defaults.set(data, forKey: layoutKey) }
+    }
+
+    private func restoreLayout() {
+        guard let data = defaults.data(forKey: layoutKey), data.count < 1024 * 1024,
+              var saved = try? JSONDecoder().decode(SavedWorkspace.self, from: data) else { return }
+        saved.layout.restore(available: files)
+        for id in [saved.layout.first.selected, saved.layout.second.selected].compactMap({ $0 }) {
+            if (try? load(id)) == nil { saved.layout.close(id) }
+        }
+        layout = saved.layout
+        sidebar = saved.sidebar
+        consoleOpen = saved.consoleOpen
+        consoleRight = saved.consoleRight
+        for file in saved.detached where files.contains(file) && !layout.all.contains(file) {
+            if (try? load(file)) != nil && host?.routeWindow?("openWindow", file) == true {
+                detached.insert(file)
+            } else { layout.first.ids.append(file) }
+        }
+        if layout.selected == nil { layout.first.selected = layout.first.ids.first }
+    }
+
+    func cycle(_ step: Int) {
+        let ids = layout.all
+        guard !ids.isEmpty else { return }
+        let index = ids.firstIndex(of: name) ?? 0
+        choose(ids[(index + step + ids.count) % ids.count])
+    }
+
+    @discardableResult func move(_ id: String, second: Bool, onto target: String? = nil) -> Bool {
+        guard !running, !example, save() else { return false }
+        var next = layout
+        guard next.move(id, toSecond: second, onto: target) else { return false }
+        // Moving a file to the side leaves execution attached to the first pane.
+        if second && target == nil { next.secondaryActive = false }
+        do {
+            for name in [next.first.selected, next.second.selected].compactMap({ $0 }) { _ = try load(name) }
+            layout = next
+            if let active = next.selected { try read(active) }
+            return true
+        } catch { problem = error.localizedDescription; return false }
+    }
+
+    func join() {
+        guard !running else { return }
+        layout.merge()
+    }
+
+    @discardableResult func detach(_ file: String) -> Bool {
+        guard !running, !example, layout.all.contains(file), save() else { return false }
+        var next = layout
+        next.close(file)
+        do {
+            _ = try load(file)
+            if let active = next.selected { _ = try load(active) }
+            guard host?.routeWindow?("openWindow", file) == true else { return false }
+            detached.insert(file)
+            layout = next
+            if let active = next.selected { try read(active) }
+            else { show(Example.all[0]); showingSource = true }
+            return true
+        } catch { problem = error.localizedDescription; return false }
+    }
+
+    func dock(_ file: String) {
+        if host?.closingWorkspace == true { return }
+        guard detached.remove(file) != nil else { return }
+        if !layout.all.contains(file) { layout.first.ids.append(file) }
+        if layout.first.selected == nil { layout.first.selected = file }
+        if !running && !shuttingDown { choose(file) }
+    }
+
+    // A deep link selects an existing workspace file. A file URL imports a
+    // bounded UTF-8 copy. Neither entry point accepts source to execute.
+    func receive(_ url: URL) -> Bool {
+        guard !check, !bundled, !shuttingDown, incoming.count < 32,
+              url.absoluteString.utf8.count <= 65536 else { return false }
+        if url.isFileURL {
+            guard (url.host ?? "").isEmpty || url.host == "localhost",
+                  url.pathExtension.lowercased() == "py", !url.path.hasPrefix("//") else { return false }
+        } else if Self.linkName(url) == nil { return false }
+        incoming.append(url)
+        drainURLs()
+        return true
+    }
+
+    static func linkName(_ url: URL) -> String? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme == "pccstudio", parts.host == "open", parts.user == nil, parts.password == nil,
+              parts.path.isEmpty, parts.fragment == nil, parts.port == nil, parts.queryItems?.count == 1,
+              let query = parts.queryItems?.first, query.name == "name", let name = query.value,
+              name.hasSuffix(".py"), !name.contains("/"), !name.contains("\0") else { return nil }
+        return name
+    }
+
+    private func drainURLs() {
+        guard opened, !running, !shuttingDown, !bundled else { return }
+        let batch = incoming
+        incoming.removeAll()
+        for url in batch {
+            if url.isFileURL {
+                if url.standardizedFileURL.deletingLastPathComponent() == folder.standardizedFileURL,
+                   files.contains(url.lastPathComponent) { choose(url.lastPathComponent) }
+                else { importFile(.success(url)) }
+            } else if let file = Self.linkName(url), files.contains(file) { choose(file) }
+            else { problem = "The requested script is not in this workspace." }
+        }
     }
 }
 

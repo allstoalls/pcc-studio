@@ -3,10 +3,16 @@ import SwiftUI
 import AppKit
 private typealias EditorColor = NSColor
 private typealias EditorFont = NSFont
+private let codeForeground = NSColor.labelColor
+private let stringColor = NSColor.systemGreen
+private let functionColor = NSColor.systemBlue
 #else
 import UIKit
 private typealias EditorColor = UIColor
 private typealias EditorFont = UIFont
+private let codeForeground = UIColor(white: 0.91, alpha: 1)
+private let stringColor = UIColor.systemMint
+private let functionColor = UIColor.systemCyan
 #endif
 
 enum PythonText {
@@ -55,17 +61,17 @@ private func colorize(_ storage: NSTextStorage) {
     style.lineBreakMode = .byClipping
     storage.beginEditing()
     storage.setAttributes([.font: EditorFont.monospacedSystemFont(ofSize: 15, weight: .regular),
-                           .foregroundColor: EditorColor(white: 0.91, alpha: 1), .paragraphStyle: style], range: range)
+                           .foregroundColor: codeForeground, .paragraphStyle: style], range: range)
     if range.length < 200000 {
         PythonText.tokens.enumerateMatches(in: source, range: range) { match, _, _ in
             guard let match else { return }
             let word = (source as NSString).substring(with: match.range)
             let color: EditorColor
             if match.range(at: 1).location != NSNotFound { color = .systemGray }
-            else if match.range(at: 2).location != NSNotFound { color = .systemMint }
+            else if match.range(at: 2).location != NSNotFound { color = stringColor }
             else if match.range(at: 3).location != NSNotFound { color = .systemOrange }
-            else if PythonText.words.contains(word) { color = EditorColor(red: 0.81, green: 0.66, blue: 1, alpha: 1) }
-            else if PythonText.builtins.contains(word) { color = .systemCyan }
+            else if PythonText.words.contains(word) { color = .systemPurple }
+            else if PythonText.builtins.contains(word) { color = functionColor }
             else { return }
             storage.addAttribute(.foregroundColor, value: color, range: match.range)
         }
@@ -74,16 +80,40 @@ private func colorize(_ storage: NSTextStorage) {
 }
 
 @MainActor
-private final class EditorState: NSObject, ObservableObject {
+final class EditorState: NSObject, ObservableObject {
+    @Published var text = ""
+    var baseline: String?
+    // Only push an external load to the native editor once. A selection
+    // notification can trigger a render in the middle of AppKit undo.
+    var displayed: String?
+    let undo = UndoManager()
     @Published var selection = NSRange(location: 0, length: 0)
     @Published var offset: CGFloat = 0
     var onChange: (String) -> Void = { _ in }
     var updating = false
     #if os(macOS)
-    weak var view: NSTextView?
+    var scroll: NSScrollView?
+    var view: NSTextView? { scroll?.documentView as? NSTextView }
     #else
-    weak var view: UITextView?
+    var view: UITextView?
     #endif
+    func watchHistory(_ manager: UndoManager) {
+        for name in [Notification.Name.NSUndoManagerDidUndoChange, Notification.Name.NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(historyChanged(_:)),
+                                                   name: name, object: manager)
+        }
+    }
+
+    @objc private func historyChanged(_ notification: Notification) {
+        guard !updating, let view else { return }
+        #if os(macOS)
+        guard !view.hasMarkedText(), view.string != text else { return }
+        textDidChange(notification)
+        #else
+        guard view.markedTextRange == nil, view.text != text else { return }
+        textViewDidChange(view)
+        #endif
+    }
     func select(_ range: NSRange) {
         guard let view, NSMaxRange(range) <= view.attributedStringLength else { return }
         #if os(macOS)
@@ -112,10 +142,15 @@ private extension NSTextView {
     var attributedStringLength: Int { (string as NSString).length }
 }
 extension EditorState: NSTextViewDelegate {
+    func undoManager(for view: NSTextView) -> UndoManager? { undo }
+
     func textDidChange(_ notification: Notification) {
         guard !updating, let view, !view.hasMarkedText(), let storage = view.textStorage else { return }
         updating = true
+        displayed = view.string
+        undo.disableUndoRegistration()
         colorize(storage)
+        undo.enableUndoRegistration()
         onChange(view.string)
         selection = view.selectedRange()
         updating = false
@@ -127,6 +162,7 @@ extension EditorState: NSTextViewDelegate {
         if !updating, let clip = notification.object as? NSClipView { offset = clip.bounds.origin.y }
     }
     func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard !view.hasMarkedText() else { return false }
         if selector == #selector(NSResponder.insertTab(_:)) {
             view.insertText("    ", replacementRange: view.selectedRange())
             return true
@@ -143,10 +179,20 @@ extension EditorState: NSTextViewDelegate {
     }
 }
 
-private struct NativeEditor: NSViewRepresentable {
+struct NativeEditor: NSViewRepresentable {
     @ObservedObject var model: StudioModel
-    let state: EditorState
-    func makeNSView(context: Context) -> NSScrollView {
+    @ObservedObject var state: EditorState
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        let scroll = state.scroll ?? createScroll()
+        scroll.removeFromSuperview()
+        scroll.autoresizingMask = [.width, .height]
+        scroll.frame = container.bounds
+        container.addSubview(scroll)
+        return container
+    }
+
+    private func createScroll() -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
         let view = scroll.documentView as! NSTextView
         view.isRichText = false
@@ -162,7 +208,7 @@ private struct NativeEditor: NSViewRepresentable {
         view.textContainer?.containerSize = view.maxSize
         view.textContainerInset = NSSize(width: 6, height: 12)
         view.font = .monospacedSystemFont(ofSize: 15, weight: .regular)
-        view.insertionPointColor = .white
+        view.insertionPointColor = .controlAccentColor
         view.drawsBackground = false
         view.setAccessibilityLabel("Python source")
         scroll.drawsBackground = false
@@ -170,19 +216,22 @@ private struct NativeEditor: NSViewRepresentable {
         scroll.contentView.postsBoundsChangedNotifications = true
         NotificationCenter.default.addObserver(state, selector: #selector(EditorState.scrolled(_:)),
                                                name: NSView.boundsDidChangeNotification, object: scroll.contentView)
-        state.view = view
-        state.onChange = { [weak model] value in model?.edit(value) }
+        state.scroll = scroll
+        state.undo.levelsOfUndo = 500
+        state.watchHistory(state.undo)
         view.delegate = state
         return scroll
     }
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
+    func updateNSView(_ container: NSView, context: Context) {
         guard let view = state.view else { return }
         view.isEditable = !model.running
-        if !state.updating, !view.hasMarkedText(), view.string != model.source {
+        if !state.updating, !view.hasMarkedText(), state.displayed != state.text {
             state.updating = true
-            view.string = model.source
+            state.displayed = state.text
+            view.string = state.text
             if let storage = view.textStorage { colorize(storage) }
-            view.undoManager?.removeAllActions()
+            state.undo.removeAllActions()
+            view.setSelectedRange(NSRange(location: 0, length: 0))
             state.updating = false
         }
     }
@@ -196,6 +245,7 @@ extension EditorState: UITextViewDelegate {
         guard !updating && textView.markedTextRange == nil else { return }
         updating = true
         let cursor = textView.selectedRange
+        displayed = textView.text
         colorize(textView.textStorage)
         textView.selectedRange = cursor
         onChange(textView.text)
@@ -208,11 +258,28 @@ extension EditorState: UITextViewDelegate {
         if !updating { offset = scrollView.contentOffset.y }
     }
 }
-private struct NativeEditor: UIViewRepresentable {
+private final class DocumentTextView: UITextView {
+    let history = UndoManager()
+    override var undoManager: UndoManager? { history }
+}
+
+struct NativeEditor: UIViewRepresentable {
     @ObservedObject var model: StudioModel
-    let state: EditorState
-    func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+    @ObservedObject var state: EditorState
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        let view = state.view ?? createTextView()
+        view.removeFromSuperview()
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.frame = container.bounds
+        container.addSubview(view)
+        return container
+    }
+
+    private func createTextView() -> UITextView {
+        let view = DocumentTextView()
+        view.history.levelsOfUndo = 500
+        state.watchHistory(view.history)
         view.backgroundColor = .clear
         view.textColor = .white
         view.tintColor = .systemMint
@@ -228,15 +295,18 @@ private struct NativeEditor: UIViewRepresentable {
         view.keyboardAppearance = .dark
         view.delegate = state
         state.view = view
-        state.onChange = { [weak model] value in model?.edit(value) }
         return view
     }
-    func updateUIView(_ view: UITextView, context: Context) {
+    func updateUIView(_ container: UIView, context: Context) {
+        guard let view = state.view else { return }
         view.isEditable = !model.running
-        if !state.updating && view.markedTextRange == nil && view.text != model.source {
+        if !state.updating && view.markedTextRange == nil && state.displayed != state.text {
             state.updating = true
-            view.text = model.source
+            state.displayed = state.text
+            view.text = state.text
             colorize(view.textStorage)
+            view.undoManager?.removeAllActions()
+            view.selectedRange = NSRange(location: 0, length: 0)
             state.updating = false
         }
     }
@@ -246,7 +316,7 @@ private struct NativeEditor: UIViewRepresentable {
 struct SourceEditor: View {
     @ObservedObject var model: StudioModel
     @Binding var finding: Bool
-    @StateObject private var state = EditorState()
+    @ObservedObject var state: EditorState
     @State private var query = ""
     @State private var replacement = ""
     @State private var noMatch = false
@@ -283,7 +353,7 @@ struct SourceEditor: View {
             #if os(iOS)
             Button("Done") { state.view?.resignFirstResponder() }
             #endif
-        }.padding(.horizontal, 12).frame(height: 39)
+        }.padding(.horizontal, 12).frame(height: 32)
     }
     private var gutter: some View {
         GeometryReader { geo in
@@ -328,7 +398,7 @@ struct SourceEditor: View {
                 }.padding(8)
             }
             HStack(spacing: 0) { gutter; NativeEditor(model: model, state: state) }
-                .background(Color(red: 0.085, green: 0.102, blue: 0.165))
+                .background(StudioPalette.editor)
             let suggestions = PythonText.suggestions(model.source, state.selection, symbols: model.index.symbols)
             if !suggestions.1.isEmpty && !model.running {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -339,14 +409,18 @@ struct SourceEditor: View {
                     }.padding(6)
                 }.frame(height: 40)
             }
-        }.environment(\.colorScheme, .dark).background(Color(red: 0.12, green: 0.14, blue: 0.22))
+        }
+            #if os(iOS)
+            .environment(\.colorScheme, .dark)
+            #endif
+            .background(StudioPalette.tools)
             .sheet(isPresented: $symbols) {
                 let range = state.selection
                 let word = NSMaxRange(range) <= text.length && range.length < 128 ? text.substring(with: range) : ""
                 ProjectTools(model: model, query: ProjectIndex.valid(word) ? word : "")
             }
             .onChange(of: model.source, initial: true) { _, _ in model.scheduleCheck() }
-            .onChange(of: state.selection) { _, selection in
+            .onChange(of: state.selection, initial: true) { _, selection in
                 model.cursor = text.substring(to: min(selection.location, text.length)).components(separatedBy: "\n").count
             }
             .onChange(of: model.jumpLine, initial: true) { _, next in

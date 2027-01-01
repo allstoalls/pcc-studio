@@ -13,6 +13,18 @@ evaluator. It does not load CPython or use a server.
 
 ## Run a program
 
+- Command-T creates a tab, Command-Shift-[ and Command-Shift-] switch
+  documents and Command-Shift-W closes the current tab. Drag a title to
+  reorder, move it to a split, or use the tab menu. On Mac, dropping on
+  the window icon or releasing outside opens a detached editor. Close the
+  detached window to dock it. Move the console to the bottom or right.
+  Selection, scroll and undo belong to each open document. Pane layout
+  survives relaunch. A conflicting disk edit leaves the draft in memory.
+- Opening a local Python file imports a UTF-8 copy without running it.
+  A link such as `pccstudio://open?name=example.py` selects an existing
+  workspace script. No link executes a script. Set `PCC_STUDIO_WORKSPACE`
+  before launch to use a separate workspace when testing.
+
 - Run with Command-Return. A script starts with fresh globals. Reset the
   console to drop the names shared across console submissions.
 - Print a header and two comma-separated columns, one unique label and one
@@ -54,7 +66,7 @@ pcc-studio/
 ```
 
 Use a compiler with [iOS POSIX providers](https://github.com/allstoalls/pcc/commit/b1e2f3f7311cbc7008ed10db768d8a58b19a12e8)
-and [the shared application host](https://github.com/allstoalls/pcc-gui/commit/0ac018e3162ce1b7158c5ede88cdabab0aad7c92).
+and [the shared document host](https://github.com/allstoalls/pcc-gui/commit/a243d1f431387878c6373e8ace92450b2df2c586).
 Use the archive printed by PCC's `scripts/build_runtime_archive.py` for
 `arm64-apple-darwin`, `arm64-apple-ios17.0-simulator` or `arm64-apple-ios17.0`.
 In a shared workspace the build coordinator supplies this archive.

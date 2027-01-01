@@ -7,10 +7,8 @@ struct StudioView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var drawer = false
     @State private var environment = false
-    @State private var sidebar = true
     @State private var importing = false
     @State private var exporting = false
-    @State private var consoleOpen = true
     @State private var filter = ""
     @State private var compactConsole = false
     @FocusState private var prompt: Bool
@@ -45,7 +43,15 @@ struct StudioView: View {
             .foregroundStyle(.white.opacity(0.56)).padding(.horizontal, 11)
     }
 
-    private var navigator: some View {
+    @ViewBuilder private var navigator: some View {
+        #if os(macOS)
+        DesktopNavigator(model: model, filter: $filter, importing: $importing, environment: $environment)
+        #else
+        phoneNavigator
+        #endif
+    }
+
+    private var phoneNavigator: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 11) {
                 ZStack {
@@ -116,7 +122,13 @@ struct StudioView: View {
         }.buttonStyle(.plain).accessibilityLabel(title)
     }
 
-    private func modes(_ compact: Bool) -> some View {
+    @ViewBuilder private func modes(_ compact: Bool) -> some View {
+        #if os(macOS)
+        Picker("View", selection: $model.showingSource) {
+            Label("Preview", systemImage: "rectangle.on.rectangle").tag(false)
+            Label("Code", systemImage: "chevron.left.forwardslash.chevron.right").tag(true)
+        }.pickerStyle(.segmented).labelsHidden().frame(width: 168)
+        #else
         HStack(spacing: 2) {
             segment("rectangle.on.rectangle", "Preview", !compactConsole && !model.showingSource) {
                 prompt = false
@@ -132,13 +144,14 @@ struct StudioView: View {
                 segment("terminal", "Console", compactConsole) { compactConsole = true }
             }
         }.padding(3).background(.secondary.opacity(0.105), in: RoundedRectangle(cornerRadius: 10))
+        #endif
     }
 
     private func run(_ compact: Bool) {
         prompt = false
         if model.running { model.stop(); return }
         if compact { compactConsole = false; model.showingSource = false }
-        else { consoleOpen = true }
+        else { model.consoleOpen = true }
         model.submit()
     }
 
@@ -146,10 +159,10 @@ struct StudioView: View {
         HStack(spacing: compact ? 5 : 13) {
             if !model.bundled {
                 icon("sidebar.left", "Toggle navigator") {
-                    if compact { drawer.toggle() } else { sidebar.toggle() }
+                    if compact { drawer.toggle() } else { model.sidebar.toggle() }
                 }.keyboardShortcut("0")
             }
-            Text(model.bundled ? "Preview" : model.name).font(.system(size: 15, weight: .semibold))
+            Text(model.bundled ? "Preview" : model.name).font(.system(size: compact ? 15 : 13, weight: .semibold))
                 .lineLimit(1).truncationMode(.middle)
             if model.lastSource != nil && model.source != model.lastSource {
                 Circle().fill(.orange).frame(width: 7, height: 7).help("Source changed since last run")
@@ -162,7 +175,7 @@ struct StudioView: View {
                     icon("arrow.down.to.line", "Step") { model.resume(true) }
                 } else if !model.running {
                     icon("ladybug", "Debug") {
-                        consoleOpen = true
+                        model.consoleOpen = true
                         compactConsole = false
                         model.submit(3)
                     }.keyboardShortcut("d", modifiers: [.command, .shift])
@@ -171,60 +184,66 @@ struct StudioView: View {
             }
             Button { run(compact) } label: {
                 Label(model.running ? "Stop" : "Run", systemImage: model.running ? "stop.fill" : "play.fill")
-                    .font(.system(size: 14, weight: .semibold)).padding(.horizontal, 18).frame(height: compact ? 41 : 36)
+                    .font(.system(size: compact ? 14 : 13, weight: .semibold)).padding(.horizontal, compact ? 18 : 14)
+                    .frame(height: compact ? 41 : 28)
                     .foregroundStyle(.white)
-                    .background(model.running ? Color.red : accent, in: RoundedRectangle(cornerRadius: 10))
+                    .background(model.running ? Color.red : accent, in: RoundedRectangle(cornerRadius: compact ? 10 : 7))
             }.buttonStyle(.plain).keyboardShortcut(.return, modifiers: .command).accessibilityIdentifier("run")
-        }.padding(.horizontal, compact ? 12 : 20).frame(height: compact ? 58 : 66).background(.background)
-    }
-
-    private var tabStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 0) {
-                ForEach(model.tabs, id: \.self) { name in
-                    HStack(spacing: 6) {
-                        Button(name) { model.choose(name) }.buttonStyle(.plain)
-                        icon("xmark", "Close " + name) { model.closeTab(name) }
-                    }.padding(.leading, 12).padding(.trailing, 4).font(.system(size: 13))
-                        .background(name == model.name && !model.example ? accent.opacity(0.12) : .clear)
-                    Divider()
-                }
-            }
-        }.frame(height: 36).disabled(model.running)
+        }.padding(.horizontal, compact ? 12 : 14).frame(height: compact ? 58 : 46).background(.bar)
     }
 
     private func console(_ compact: Bool) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "terminal").foregroundStyle(.mint)
+                Image(systemName: "terminal").foregroundStyle(.secondary)
                 Text("Console").font(.system(size: 14, weight: .semibold))
                 Spacer()
                 if model.running && model.pausedLine == nil { ProgressView().controlSize(.small) }
-                Text(model.status).foregroundStyle(model.status == "Error" ? Color.orange : Color.mint)
-                if !model.elapsed.isEmpty { Text(model.elapsed).foregroundStyle(.white.opacity(0.6)) }
+                Text(model.status).foregroundStyle(model.status == "Error" ? Color.red : Color.secondary)
+                if !model.elapsed.isEmpty { Text(model.elapsed).foregroundStyle(.secondary) }
                 icon("arrow.counterclockwise", "Reset console and variables") { model.submit(2) }.disabled(model.running)
-                if !compact { icon(consoleOpen ? "chevron.down" : "chevron.up", "Toggle console") { consoleOpen.toggle() } }
-            }.font(.system(size: 12, weight: .medium)).padding(.horizontal, 16).frame(height: 44)
-            if compact || consoleOpen {
+                if !compact {
+                    icon(model.consoleRight ? "rectangle.bottomthird.inset.filled" : "rectangle.rightthird.inset.filled",
+                         model.consoleRight ? "Dock console below" : "Dock console right") {
+                        model.consoleRight.toggle()
+                        model.consoleOpen = true
+                    }
+                }
+                if !compact { icon(model.consoleOpen ? "chevron.down" : "chevron.up", "Toggle console") { model.consoleOpen.toggle() } }
+            }.font(.system(size: 12, weight: .medium)).padding(.horizontal, 14).frame(height: compact ? 44 : 34)
+            if compact || model.consoleOpen {
                 Divider().overlay(.white.opacity(0.07))
                 ScrollViewReader { proxy in
                     ScrollView {
                         Text(model.console.isEmpty ? (model.pausedLine != nil ? "Paused" : (model.running ? "Executing…" : "Ready")) : model.console)
                             .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityIdentifier("output").foregroundStyle(.white.opacity(0.9))
+                            .accessibilityIdentifier("output").foregroundStyle(.primary)
                         Color.clear.frame(height: 1).id("bottom")
                     }.padding(.horizontal, 18).padding(.vertical, 9)
                         .onChange(of: model.console) { _, _ in proxy.scrollTo("bottom") }
                 }
                 HStack(spacing: 10) {
-                    Text(">>>").foregroundStyle(.mint)
+                    Text(">>>").foregroundStyle(.tint)
                     TextField("Python expression", text: $model.line).textFieldStyle(.plain).focused($prompt)
                         .onSubmit { model.submit(1) }.autocorrectionDisabled().accessibilityIdentifier("prompt")
                     icon("arrow.turn.down.left", "Evaluate") { model.submit(1) }.disabled(model.running || model.line.isEmpty)
-                }.padding(.horizontal, 18).frame(height: 43).background(.white.opacity(0.06))
+                }.padding(.horizontal, 18).frame(height: compact ? 43 : 34).background(.bar)
             }
-        }.font(.system(size: 14, design: .monospaced)).foregroundStyle(.white)
-            .background(navy).environment(\.colorScheme, .dark)
+        }.font(.system(size: compact ? 14 : 12, design: .monospaced))
+            .foregroundStyle(.primary)
+            .background(StudioPalette.console)
+            .overlay(alignment: .top) { Divider() }
+    }
+
+    @ViewBuilder private func workArea(_ compact: Bool) -> some View {
+        if compactConsole && compact && !model.bundled {
+            console(true)
+        } else if model.showingSource && !model.bundled {
+            EditorWorkspace(model: model, compact: compact, finding: $find)
+        } else {
+            ResultPreview(model: model, compact: compact)
+                .padding(.horizontal, compact ? 12 : 0).padding(.vertical, compact ? 10 : 0)
+        }
     }
 
     private func pane(_ compact: Bool, _ height: CGFloat) -> some View {
@@ -242,17 +261,17 @@ struct StudioView: View {
             if let line = model.pausedLine {
                 DebugPanel(model: model, line: line)
             }
-            if !model.bundled && !model.tabs.isEmpty && model.showingSource && !compactConsole { tabStrip }
-            if compactConsole && compact && !model.bundled {
-                console(true)
-            } else if model.showingSource && !model.bundled {
-                SourceEditor(model: model, finding: $find).frame(maxHeight: .infinity)
+            if !compact && !model.bundled && model.consoleRight && model.consoleOpen {
+                HStack(spacing: 0) {
+                    workArea(compact)
+                    Divider()
+                    console(false).frame(minWidth: 245, idealWidth: 300, maxWidth: 340)
+                }
             } else {
-                ResultPreview(model: model, compact: compact)
-                    .padding(.horizontal, compact ? 12 : 24).padding(.vertical, compact ? 10 : 22)
-            }
-            if !compact && !model.bundled {
-                console(false).frame(height: consoleOpen ? min(228, height * 0.29) : 44)
+                workArea(compact)
+                if !compact && !model.bundled {
+                    console(false).frame(height: model.consoleOpen ? min(192, height * 0.25) : 34)
+                }
             }
         }.background(scheme == .dark ? Color(white: 0.10) : Color(red: 0.956, green: 0.963, blue: 0.977))
     }
@@ -261,7 +280,10 @@ struct StudioView: View {
         GeometryReader { bounds in
             let compact = bounds.size.width < 740
             HStack(spacing: 0) {
-                if !compact && sidebar && !model.bundled { navigator.frame(width: 222) }
+                if !compact && model.sidebar && !model.bundled {
+                    navigator.frame(width: 210)
+                    Divider()
+                }
                 pane(compact, bounds.size.height).frame(maxWidth: .infinity)
             }.onChange(of: compact) { _, _ in compactConsole = false }
         }
@@ -269,6 +291,7 @@ struct StudioView: View {
         .textInputAutocapitalization(.never)
         #endif
         .tint(accent).onAppear { model.open() }
+        .modifier(ScriptDrop(model: model))
         .sheet(isPresented: $drawer) { navigator.frame(minWidth: 300) }
         .sheet(isPresented: $environment) { RuntimeTools(model: model) }
         .onChange(of: phase) { _, next in if next != .active { _ = model.save() } }

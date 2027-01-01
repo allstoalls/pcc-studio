@@ -164,9 +164,8 @@ struct ResultPreview: View {
         }
         .padding(compact ? 16 : 26)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background, in: RoundedRectangle(cornerRadius: 19))
-        .overlay(RoundedRectangle(cornerRadius: 19).stroke(.secondary.opacity(0.14)))
-        .shadow(color: .black.opacity(0.04), radius: 7, y: 3)
+        .background(.background, in: RoundedRectangle(cornerRadius: compact ? 19 : 0))
+        .overlay(RoundedRectangle(cornerRadius: 19).stroke(.secondary.opacity(compact ? 0.14 : 0)))
         .onChange(of: model.name) { _, _ in table = false; column = false; selected = nil }
     }
 }
