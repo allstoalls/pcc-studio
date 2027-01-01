@@ -12,6 +12,29 @@ enum StudioPalette {
     #endif
 }
 
+struct DocumentMenu: View {
+    @ObservedObject var model: StudioModel
+    @Binding var importing: Bool
+    var dismissBrowser: () -> Void = {}
+
+    var body: some View {
+        Menu {
+            Button("New Script", systemImage: "doc.badge.plus") { dismissBrowser(); model.add() }.keyboardShortcut("n")
+            Divider()
+            Button("Open File…", systemImage: "doc") { dismissBrowser(); model.showFilePicker = true }
+            Button("Open Folder…", systemImage: "folder") { dismissBrowser(); model.showProjectPicker = true }
+            Divider()
+            Button("Import Copy…", systemImage: "square.and.arrow.down") { dismissBrowser(); importing = true }
+        } label: {
+            Image(systemName: "plus").frame(minWidth: 22, minHeight: 24).contentShape(Rectangle())
+        }
+        #if os(macOS)
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        #endif
+        .help("New script, open file or folder").accessibilityLabel("New or open").disabled(model.running)
+    }
+}
+
 #if os(macOS)
 struct DesktopNavigator: View {
     @ObservedObject var model: StudioModel
@@ -40,12 +63,13 @@ struct DesktopNavigator: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
-                Image(systemName: "folder").foregroundStyle(.tint)
-                Text("Workspace").fontWeight(.semibold)
+                Button { model.showProjectPicker = true } label: {
+                    Label(model.projectRoot?.lastPathComponent ?? "Workspace", systemImage: "folder")
+                        .fontWeight(.semibold).lineLimit(1)
+                }.buttonStyle(.plain).help("Open Folder… (⌘⇧O)").accessibilityLabel("Open Folder")
                 Spacer()
-                Button { model.add() } label: { Image(systemName: "plus") }
-                    .buttonStyle(.borderless).help("New script").accessibilityLabel("New script")
-                    .keyboardShortcut("n").disabled(model.running)
+                if model.loadingFiles { ProgressView().controlSize(.small) }
+                DocumentMenu(model: model, importing: $importing)
             }.padding(.horizontal, 15).frame(height: 46)
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -59,18 +83,24 @@ struct DesktopNavigator: View {
                 .padding(.horizontal, 10).padding(.bottom, 10)
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
-                    ForEach(model.files.filter(matches), id: \.self) { file in
-                        entry(file, "doc.text", !model.example && model.name == file) { model.choose(file) }
-                    }
-                    if model.files.isEmpty && filter.isEmpty {
-                        entry("New script", "doc.badge.plus", false) { model.add() }
-                    }
-                    entry("Import file…", "square.and.arrow.down", false) { importing = true }
-                    Text("Examples").font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary).padding(.leading, 9).padding(.top, 16).padding(.bottom, 4)
-                    ForEach(Example.all.filter { matches($0.name) }) { item in
-                        entry(item.name, item.symbol, model.example && model.name == item.name + ".py") {
-                            model.show(item)
+                    if let root = model.projectRoot {
+                        ProjectBrowser(model: model, filter: filter).id(root)
+                    } else {
+                        entry("Open Folder…", "folder.badge.plus", false) { model.showProjectPicker = true }
+                        entry("Open File…", "doc", false) { model.showFilePicker = true }
+                        ForEach(model.files.filter(matches), id: \.self) { file in
+                            entry(file, "doc.text", !model.example && model.name == file) { model.choose(file) }
+                        }
+                        if model.files.isEmpty && filter.isEmpty {
+                            entry("New script", "doc.badge.plus", false) { model.add() }
+                        }
+                        entry("Import Copy…", "square.and.arrow.down", false) { importing = true }
+                        Text("Examples").font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary).padding(.leading, 9).padding(.top, 16).padding(.bottom, 4)
+                        ForEach(Example.all.filter { matches($0.name) }) { item in
+                            entry(item.name, item.symbol, model.example && model.name == item.name + ".py") {
+                                model.show(item)
+                            }
                         }
                     }
                 }.padding(.horizontal, 7)

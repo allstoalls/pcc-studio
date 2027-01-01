@@ -11,6 +11,36 @@ surface state and native display updates. The host uses SwiftUI, AppKit,
 UIKit and Charts. The compiled engine includes PCC's own dynamic Python
 evaluator. It does not load CPython or use a server.
 
+## Browse a project
+
+The **+** menu offers New Script, Open File, Open Folder and Import Copy.
+On Mac, Command-O opens the original UTF-8 file in an editor tab and
+Command-Shift-O opens a project folder. An edit to an original saves back
+to its location. Import Copy makes a separate workspace document. Opening
+a document never runs it. Start directly in a project with
+`open -a "PCC Studio" --args --project /path/to/project`.
+
+The navigator lists Python files and stubs in the background. Hidden
+folders, linked paths, build trees, environments and vendored projects
+are skipped. A definition lookup reads the current buffer and the specific
+source modules it needs, with a bounded in-memory cache. Open buffers
+take precedence over disk contents. Filter by a filename or relative path.
+
+Use Command-click or Command-B on a Python reference, then Command-[ to
+return and Command-] to go forward. The resolver handles common local
+declarations, import aliases, packages, relative imports and class methods.
+Ambiguous declarations offer a choice. Dynamic attributes, wildcard imports,
+generated declarations and full type inference are outside its scope.
+The separate project-wide search and rename tool uses lexical matching.
+
+In the active code editor on Mac, choose **IR** or press Command-Option-I.
+The read-only view compiles a snapshot with `pcc1 --python-library --emit-llvm`
+and shows the compiler path. Choose Source to return. The module references
+its dependencies without linking or executing a program. This view previews
+up to 4 MiB and stops after 60 seconds. It shows compiler output for the
+current file, independent of console evaluation. Set `PCC1` to an absolute
+path to inspect output from a particular compiler.
+
 ## Run a program
 
 - Command-T creates a tab, Command-Shift-[ and Command-Shift-] switch
@@ -20,8 +50,7 @@ evaluator. It does not load CPython or use a server.
   detached window to dock it. Move the console to the bottom or right.
   Selection, scroll and undo belong to each open document. Pane layout
   survives relaunch. A conflicting disk edit leaves the draft in memory.
-- Opening a local Python file imports a UTF-8 copy without running it.
-  A link such as `pccstudio://open?name=example.py` selects an existing
+- A link such as `pccstudio://open?name=example.py` selects an existing
   workspace script. No link executes a script. Set `PCC_STUDIO_WORKSPACE`
   before launch to use a separate workspace when testing.
 
@@ -31,7 +60,9 @@ evaluator. It does not load CPython or use a server.
   number per row, to preview a chart. Other output appears as text.
 - Choose Code to edit. Find uses Command-F. Command-Shift-T opens project
   symbols. Select an identifier first to show its definitions and other
-  occurrences. Suggestions include project declarations. Syntax checks
+  occurrences. Suggestions include project declarations. In a folder,
+  use explicit symbol search instead of rescanning every file at each edit.
+  Syntax checks
   compile without executing a script. They do not check inferred types.
 - Review individual occurrences before renaming. The index uses spelling,
   skips strings and comments, and can match unrelated scopes. It scans

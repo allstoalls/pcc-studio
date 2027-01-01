@@ -7,6 +7,17 @@ import sys
 import pytest
 
 
+@pytest.mark.skipif(sys.platform != "darwin" or not shutil.which("xcrun"), reason="requires Swift")
+def test_python_project_navigation(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    binary = tmp_path / "navigate"
+    subprocess.run(["xcrun", "swiftc", "-parse-as-library", root / "apple/ProjectNavigation.swift",
+                    root / "tests/NavigationCheck.swift", "-o", binary], check=True, timeout=60)
+    subprocess.run([binary, tmp_path], check=True, timeout=12)
+    if project := os.environ.get("PCC_NAVIGATION_PROJECT"):
+        subprocess.run([binary, project, "--verify-cli"], check=True, timeout=12)
+
+
 @pytest.mark.skipif(sys.platform != "darwin" or not shutil.which("xcrun"), reason="requires AppKit")
 def test_workspace_keeps_native_selection_scroll_and_undo_per_document(tmp_path):
     root = Path(__file__).resolve().parents[1]

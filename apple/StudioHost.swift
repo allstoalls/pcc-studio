@@ -15,6 +15,16 @@ public func studioStart(_ unused: UnsafeMutableRawPointer?) -> Int32 {
     root.restorationID = "PCCStudio.workspace"
     if Bundle.main.url(forResource: "main", withExtension: "py") == nil {
         root.commands = [
+            AppAction(id: "open", title: "Open File…", menu: "File", shortcut: "cmd+o",
+                      toolbar: false, context: false, enabled: true),
+            AppAction(id: "folder", title: "Open Folder…", menu: "File", shortcut: "cmd+shift+o",
+                      toolbar: false, context: false, enabled: true),
+            AppAction(id: "sidebar", title: "Toggle Sidebar", menu: "View", shortcut: "cmd+0",
+                      toolbar: false, context: false, enabled: true),
+            AppAction(id: "console", title: "Toggle Console", menu: "View", shortcut: "cmd+shift+y",
+                      toolbar: false, context: false, enabled: true),
+            AppAction(id: "join", title: "Join Editor Panes", menu: "View", shortcut: "",
+                      toolbar: false, context: false, enabled: true),
             AppAction(id: "new", title: "New Tab", menu: "File", shortcut: "cmd+t",
                       toolbar: false, context: false, enabled: true),
             AppAction(id: "close", title: "Close Tab", menu: "File", shortcut: "cmd+shift+w",
@@ -25,8 +35,13 @@ public func studioStart(_ unused: UnsafeMutableRawPointer?) -> Int32 {
                       toolbar: false, context: false, enabled: true),
         ]
         root.invoke = { action in
+            if action == "sidebar" { model.sidebar.toggle(); return }
+            if action == "console" { model.consoleOpen.toggle(); return }
             guard !model.running else { return }
             switch action {
+            case "open": model.showFilePicker = true
+            case "folder": model.showProjectPicker = true
+            case "join": model.join()
             case "new": model.add()
             case "close": if !model.example { model.closeTab(model.name) }
             case "prev": model.cycle(-1)

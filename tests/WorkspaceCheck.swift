@@ -34,6 +34,7 @@ struct WorkspaceCheck {
         render()
         let first = model.editor
         let view = first.view!
+        precondition(view is CodeTextView)
         precondition(window.makeFirstResponder(view))
         let range = NSRange(location: 0, length: 5)
         view.insertText("echo", replacementRange: range)
@@ -100,6 +101,43 @@ struct WorkspaceCheck {
         let text = try String(contentsOf: folder.appendingPathComponent(b), encoding: .utf8)
         precondition(text == "changed elsewhere")
         window.close()
+        try checkNavigation(folder: folder, defaults: defaults)
         print("Studio native selection, scrolling, undo, split, restoration, routing and conflict passed")
+    }
+
+    static func checkNavigation(folder: URL, defaults: UserDefaults) throws {
+        let project = folder.appendingPathComponent("source", isDirectory: true)
+        try FileManager.default.createDirectory(at: project.appendingPathComponent("pkg"), withIntermediateDirectories: true)
+        let main = "from pkg.mod import calculate\nprint(calculate(3))\n"
+        let helper = "def calculate(n):\n    return n + 1\n"
+        try main.write(to: project.appendingPathComponent("main.py"), atomically: true, encoding: .utf8)
+        try helper.write(to: project.appendingPathComponent("pkg/mod.py"), atomically: true, encoding: .utf8)
+        defaults.set("first.py", forKey: "lastDocument")
+        let model = StudioModel(directory: folder, defaults: defaults)
+        model.open()
+        model.openProject(project)
+        precondition(model.name == "main.py" && model.runs == 0)
+        let position = (main as NSString).range(of: "calculate", options: .backwards)
+        model.editor.selection = position
+        model.definition()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        precondition(model.name == "pkg/mod.py" && model.backStack.last?.range == position)
+        precondition(model.pendingLocation?.range == (helper as NSString).range(of: "calculate"))
+        model.editor.showIR = true
+        model.jump(model.backStack.last!, direction: -1)
+        precondition(model.name == "main.py" && !model.editor.showIR && model.forwardStack.count == 1)
+        model.jump(model.forwardStack.last!, direction: 1)
+        precondition(model.name == "pkg/mod.py" && model.forwardStack.isEmpty && model.runs == 0)
+        model.openFile(folder.appendingPathComponent("second.py"))
+        precondition(model.source == "changed elsewhere" && model.runs == 0)
+        precondition(!FileManager.default.fileExists(atPath: project.appendingPathComponent("second.py").path))
+        if let file = ProcessInfo.processInfo.environment["PCC_NAVIGATION_PROJECT"],
+           let compiler = IRRequest.compiler() {
+            let src = URL(fileURLWithPath: file).appendingPathComponent("pcc/__main__.py")
+            let data = try String(contentsOf: src, encoding: .utf8)
+            let ir = try IRRequest().compile(compiler, file: "pcc/__main__.py", source: data)
+            precondition(ir.contains("define ") && ir.contains("_try_metadata_worker") &&
+                         ir.contains("_start_compiler_workers"), String(ir.prefix(150)))
+        }
     }
 }

@@ -9,3 +9,4 @@ def test_package_help():
     assert result.returncode == 0, result.stderr
     assert "--program" in result.stdout
     assert "--engine" in result.stdout
+    assert "--document-type" in result.stdout and "--url-scheme" in result.stdout

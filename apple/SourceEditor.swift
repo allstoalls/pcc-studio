@@ -82,6 +82,7 @@ private func colorize(_ storage: NSTextStorage) {
 @MainActor
 final class EditorState: NSObject, ObservableObject {
     @Published var text = ""
+    @Published var showIR = false
     var baseline: String?
     // Only push an external load to the native editor once. A selection
     // notification can trigger a render in the middle of AppKit undo.
@@ -90,6 +91,7 @@ final class EditorState: NSObject, ObservableObject {
     @Published var selection = NSRange(location: 0, length: 0)
     @Published var offset: CGFloat = 0
     var onChange: (String) -> Void = { _ in }
+    var onDefinition: (Int) -> Void = { _ in }
     var updating = false
     #if os(macOS)
     var scroll: NSScrollView?
@@ -140,6 +142,16 @@ final class EditorState: NSObject, ObservableObject {
 #if os(macOS)
 private extension NSTextView {
     var attributedStringLength: Int { (string as NSString).length }
+}
+final class CodeTextView: NSTextView {
+    override func mouseDown(with event: NSEvent) {
+        if event.modifierFlags.contains(.command), !hasMarkedText(),
+           let state = delegate as? EditorState {
+            let offset = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+            state.select(NSRange(location: offset, length: 0))
+            state.onDefinition(offset)
+        } else { super.mouseDown(with: event) }
+    }
 }
 extension EditorState: NSTextViewDelegate {
     func undoManager(for view: NSTextView) -> UndoManager? { undo }
@@ -193,7 +205,7 @@ struct NativeEditor: NSViewRepresentable {
     }
 
     private func createScroll() -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
+        let scroll = CodeTextView.scrollableTextView()
         let view = scroll.documentView as! NSTextView
         view.isRichText = false
         view.allowsUndo = true
@@ -336,6 +348,36 @@ struct SourceEditor: View {
     }
     private var tools: some View {
         HStack {
+            #if os(macOS)
+            Button(state.showIR ? "Source" : "IR") { state.showIR.toggle() }
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .help(state.showIR ? "Return to source" : "Show module LLVM IR (⌘⌥I)")
+                .keyboardShortcut("i", modifiers: [.command, .option])
+                .accessibilityIdentifier("editor.ir")
+            #endif
+            Button {
+                if let previous = model.backStack.last { model.jump(previous, direction: -1) }
+            } label: { Image(systemName: "chevron.left") }
+                .accessibilityLabel("Go back").disabled(model.backStack.isEmpty || model.running)
+                .keyboardShortcut("[")
+            Button {
+                if let next = model.forwardStack.last { model.jump(next, direction: 1) }
+            } label: { Image(systemName: "chevron.right") }
+                .accessibilityLabel("Go forward").disabled(model.forwardStack.isEmpty || model.running)
+                .keyboardShortcut("]")
+            if state.showIR {
+                Text("LLVM IR").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                sourceTools
+            }
+        }.padding(.horizontal, 10).frame(height: 32)
+    }
+
+    @ViewBuilder private var sourceTools: some View {
+            Button { model.definition() } label: { Image(systemName: "arrow.turn.down.right") }
+                .accessibilityLabel("Go to definition").help("Go to definition (⌘B)")
+                .disabled(model.example || model.running).keyboardShortcut("b")
             Menu("Outline") {
                 ForEach(PythonText.outline(model.source), id: \.line) { item in
                     Button(item.name + "  ·  " + String(item.line)) { go(item.line) }
@@ -348,12 +390,14 @@ struct SourceEditor: View {
             }.accessibilityLabel("Project definitions, references and rename")
                 .keyboardShortcut("t", modifiers: [.command, .shift]).disabled(model.running)
             Spacer()
+            if !model.navigationMessage.isEmpty {
+                Text(model.navigationMessage).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
             Text("Ln \(model.cursor)").font(.caption.monospacedDigit())
             Button("Find", systemImage: "magnifyingglass") { finding.toggle() }.keyboardShortcut("f")
             #if os(iOS)
             Button("Done") { state.view?.resignFirstResponder() }
             #endif
-        }.padding(.horizontal, 12).frame(height: 32)
     }
     private var gutter: some View {
         GeometryReader { geo in
@@ -379,6 +423,18 @@ struct SourceEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             tools
+            #if os(macOS)
+            if state.showIR {
+                CompilerView(source: model.source, file: model.name)
+            } else { sourceArea }
+            #else
+            sourceArea
+            #endif
+        }.background(StudioPalette.tools)
+    }
+
+    private var sourceArea: some View {
+        VStack(spacing: 0) {
             if let diagnostic = model.diagnostic, let line = model.diagnosticLine {
                 Button { go(line) } label: {
                     Label("Line \(line)  ·  " + diagnostic, systemImage: "exclamationmark.triangle")
@@ -425,6 +481,14 @@ struct SourceEditor: View {
             }
             .onChange(of: model.jumpLine, initial: true) { _, next in
                 if let next { go(next); model.jumpLine = nil }
+            }
+            .onChange(of: model.revealID, initial: true) { _, revision in
+                guard let target = model.pendingLocation, target.file == model.name else { return }
+                DispatchQueue.main.async {
+                    guard model.revealID == revision, model.editor === state else { return }
+                    state.select(target.range)
+                    model.pendingLocation = nil
+                }
             }
     }
 }

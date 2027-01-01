@@ -23,6 +23,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if not args.program:
         args.url_scheme = args.url_scheme or ["pccstudio"]
-        args.document_type = args.document_type or ["public.python-script"]
+        args.document_type = args.document_type or ["public.python-script", "public.folder"]
     package(args, host=ROOT / "apple", module="PCCStudio",
             callback="studio_commit", entry=ROOT / "studio" / "pcc_studio_main.py")

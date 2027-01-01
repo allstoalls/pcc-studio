@@ -76,16 +76,21 @@ struct StudioView: View {
                     HStack {
                         section("WORKSPACE")
                         Spacer()
-                        icon("plus", "New script") { drawer = false; model.add() }
-                            .disabled(model.running).keyboardShortcut("n")
+                        DocumentMenu(model: model, importing: $importing, dismissBrowser: { drawer = false })
                     }
-                    ForEach(model.files.filter { filter.isEmpty || $0.localizedCaseInsensitiveContains(filter) }, id: \.self) { file in
-                        sideLink("doc.text", file, active: !model.example && file == model.name) { model.choose(file) }
+                    sideLink("folder", "Open Folder…") { model.showProjectPicker = true }
+                    sideLink("doc", "Open File…") { model.showFilePicker = true }
+                    if let root = model.projectRoot {
+                        ProjectBrowser(model: model, filter: filter, selected: { drawer = false }).id(root)
+                    } else {
+                        ForEach(model.files.filter { filter.isEmpty || $0.localizedCaseInsensitiveContains(filter) }, id: \.self) { file in
+                            sideLink("doc.text", file, active: !model.example && file == model.name) { model.choose(file) }
+                        }
                     }
                     if model.files.isEmpty {
                         sideLink("square.and.pencil", "New script") { model.add() }
                     }
-                    sideLink("square.and.arrow.down", "Import file") { importing = true }
+                    sideLink("square.and.arrow.down", "Import Copy…") { importing = true }
                     Divider().overlay(.white.opacity(0.1)).padding(.vertical, 15)
                     section("EXAMPLES").padding(.bottom, 8)
                     ForEach(Example.all.filter { filter.isEmpty || $0.name.localizedCaseInsensitiveContains(filter) }) { item in
@@ -160,7 +165,7 @@ struct StudioView: View {
             if !model.bundled {
                 icon("sidebar.left", "Toggle navigator") {
                     if compact { drawer.toggle() } else { model.sidebar.toggle() }
-                }.keyboardShortcut("0")
+                }
             }
             Text(model.bundled ? "Preview" : model.name).font(.system(size: compact ? 15 : 13, weight: .semibold))
                 .lineLimit(1).truncationMode(.middle)
@@ -189,6 +194,7 @@ struct StudioView: View {
                     .foregroundStyle(.white)
                     .background(model.running ? Color.red : accent, in: RoundedRectangle(cornerRadius: compact ? 10 : 7))
             }.buttonStyle(.plain).keyboardShortcut(.return, modifiers: .command).accessibilityIdentifier("run")
+                .disabled(model.name.isEmpty)
         }.padding(.horizontal, compact ? 12 : 14).frame(height: compact ? 58 : 46).background(.bar)
     }
 
@@ -239,7 +245,12 @@ struct StudioView: View {
         if compactConsole && compact && !model.bundled {
             console(true)
         } else if model.showingSource && !model.bundled {
-            EditorWorkspace(model: model, compact: compact, finding: $find)
+            if model.projectRoot != nil && model.name.isEmpty {
+                ContentUnavailableView("Select a Python file", systemImage: "folder",
+                    description: Text("Choose a script in the project navigator."))
+            } else {
+                EditorWorkspace(model: model, compact: compact, finding: $find)
+            }
         } else {
             ResultPreview(model: model, compact: compact)
                 .padding(.horizontal, compact ? 12 : 0).padding(.vertical, compact ? 10 : 0)
@@ -296,6 +307,24 @@ struct StudioView: View {
         .sheet(isPresented: $environment) { RuntimeTools(model: model) }
         .onChange(of: phase) { _, next in if next != .active { _ = model.save() } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.sourceCode, .plainText]) { model.importFile($0) }
+        .fileImporter(isPresented: $model.showFilePicker, allowedContentTypes: [.sourceCode, .plainText]) { result in
+            switch result {
+            case .success(let url): model.openFile(url)
+            case .failure(let error): if (error as? CocoaError)?.code != .userCancelled { model.problem = error.localizedDescription }
+            }
+        }
+        .fileImporter(isPresented: $model.showProjectPicker, allowedContentTypes: [.folder]) { result in
+            if case let .success(url) = result { filter = ""; model.openProject(url) }
+        }
+        .sheet(isPresented: Binding(get: { !model.destinations.isEmpty },
+                                    set: { if !$0 { model.destinations = [] } })) {
+            NavigationStack {
+                List(model.destinations) { destination in
+                    Button(destination.file + " · " + String(destination.line)) { model.jump(destination) }
+                }.navigationTitle("Choose definition")
+                    .toolbar { Button("Cancel") { model.destinations = [] } }
+            }.frame(minWidth: 320, minHeight: 230)
+        }
         .fileExporter(isPresented: $exporting, document: SourceFile(model.source),
                       contentType: .plainText, defaultFilename: model.name) { result in
             if case let .failure(error) = result { model.problem = error.localizedDescription }
