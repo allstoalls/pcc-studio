@@ -91,6 +91,9 @@ final class StudioModel: ObservableObject {
     private var shuttingDown = false
     @Published var name = "Focus week.py"
     @Published var preview = ""
+    #if os(macOS)
+    @Published var figure: NSImage?
+    #endif
     @Published var elapsed = ""
     @Published var lastSource: String?
     @Published var runs = 0
@@ -117,8 +120,14 @@ final class StudioModel: ObservableObject {
     private var libraryFolder: URL { folder.appendingPathComponent("Libraries", isDirectory: true) }
     private var projectPaths: [String] {
         guard !example, !bundled, !check else { return [] }
-        if let url = externalFiles[name] { return [url.deletingLastPathComponent().path] }
-        return [folder.path] + (librariesEnabled && !libraries.isEmpty ? [libraryFolder.path] : [])
+        var paths = [externalFiles[name]?.deletingLastPathComponent().path ?? folder.path]
+        if librariesEnabled {
+            if !libraries.isEmpty { paths.append(libraryFolder.path) }
+            if let site = ProcessInfo.processInfo.environment["PCC_STUDIO_PACKAGE_SITE"], site.hasPrefix("/") {
+                paths.append(site)
+            }
+        }
+        return paths
     }
     #if os(macOS)
     private let process = ScriptProcess(executable: Bundle.main.executableURL!)
@@ -245,6 +254,9 @@ final class StudioModel: ObservableObject {
         errorLine = nil
         jumpLine = nil
         preview = ""
+        #if os(macOS)
+        figure = nil
+        #endif
         lastSource = nil
         console = ""
         elapsed = ""
@@ -413,6 +425,9 @@ final class StudioModel: ObservableObject {
             if result != 3 {
                 if script {
                     self.preview = text
+                    #if os(macOS)
+                    self.figure = mode == 0 && result == 0 ? self.process.figure.flatMap(NSImage.init(data:)) : nil
+                    #endif
                     self.lastSource = request
                     self.runs += 1
                     if result == 1, let tag = text.range(of: "File \"main.py\", line ", options: .backwards) {

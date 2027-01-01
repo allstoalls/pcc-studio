@@ -6,6 +6,9 @@ Only the serial engine worker may redirect this process's Python streams.
 
 import importlib
 import sys
+# This is the evaluator's dependency on typing as a runtime module. Code
+# entered at the prompt can inspect any of its names, including NamedTuple.
+import typing
 
 from pcc_gui_session import AppSession
 
@@ -92,6 +95,9 @@ class StudioSession:
         self.output = self.app.signal("")
         self.status = self.app.signal("Ready")
         self.console = {"__name__": "__console__"}
+        # A project can contain the sources of the interpreter itself.
+        # A matching path does not make a startup module disposable.
+        self.startup = dict(sys.modules)
         self.modules = {}
         self.module_paths = []
         self.running = False
@@ -133,6 +139,8 @@ class StudioSession:
             sys.dont_write_bytecode = True
             sys.path = list(paths)
             for name, module in list(sys.modules.items()):
+                if self.startup.get(name) is module:
+                    continue
                 filename = getattr(module, "__file__", None)
                 if isinstance(filename, str) and any(filename.startswith(p + "/") for p in paths):
                     saved[name] = module
@@ -143,6 +151,8 @@ class StudioSession:
             return self.run(source, interactive, cancelled, debugger)
         finally:
             for name, module in list(sys.modules.items()):
+                if self.startup.get(name) is module:
+                    continue
                 filename = getattr(module, "__file__", None)
                 if isinstance(filename, str) and any(filename.startswith(p + "/") for p in paths):
                     if interactive:
@@ -215,4 +225,5 @@ class StudioSession:
             raise RuntimeError("stop the worker before closing the session")
         self.console.clear()
         self.modules.clear()
+        self.startup.clear()
         self.app.close()

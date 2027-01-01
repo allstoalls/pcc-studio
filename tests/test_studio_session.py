@@ -109,3 +109,18 @@ def test_static_check_never_executes_and_debug_snapshot_bounds_user_values():
     assert any("↳ double · 3" in frame and "↳ <module> · 4" in frame
                and "list(3) [1, 2, 3]" in frame for frame in frames)
     session.close()
+
+
+def test_source_project_does_not_displace_modules_owning_its_interpreter():
+    import pcc_studio_session as owner
+
+    session = StudioSession(31)
+    try:
+        session.run_project("import pcc_studio_session as running; print(running.__name__)",
+                            [str(Path(owner.__file__).parent)], True)
+        assert session.output.value == "pcc_studio_session\n"
+        assert session.console["running"] is owner
+        assert sys.modules["pcc_studio_session"] is owner
+        assert "pcc_studio_session" not in session.modules
+    finally:
+        session.close()

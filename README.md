@@ -86,6 +86,26 @@ on Python trace events. They cannot interrupt a blocking native call.
 The time limit excludes debugger pauses. All modes share the user's file
 permissions. A separate worker provides no security sandbox.
 
+## Packages and figures on Mac
+
+For a trusted local package directory, set `PCC_STUDIO_PACKAGE_SITE` to its
+absolute path before launching Studio. Enable **Use installed modules** in
+Environment. The project directory comes first, followed by the workspace
+libraries and the selected site. The setting applies to user scripts and
+the console. Compiled dependencies need PCC-compatible extensions.
+
+Run gives each script a temporary directory and sets `MPLBACKEND=Agg`
+and a private `MPLCONFIGDIR`. A successful script can write `figure.png`
+there to show the image in Preview. Console output remains available.
+The worker accepts a regular PNG up to 16 MiB, 8192 pixels per dimension
+and 24 million pixels in total. It discards the previous figure on a new
+run. Debug and interactive submissions do not collect image files.
+
+The image path can be tested separately from scientific imports. Running
+unmodified Matplotlib with NumPy 2.4.4 in the dynamic evaluator is still
+being verified in [PCC issue 406](https://github.com/allstoalls/pcc/issues/406).
+Studio does not bundle either package.
+
 ## Local build
 
 Use an Apple silicon Mac with Xcode selected. Keep these checkouts together.
@@ -131,6 +151,10 @@ including interruption, recovery and stepping. It replaces the UI host in
 a test bundle only. For the Mac process check, compile
 `apple/StudioBridge.swift`, `apple/ScriptProcess.swift` and
 `tests/WorkerCheck.swift` together with `xcrun swiftc -parse-as-library`.
-Pass the actual Studio executable as the first argument. The check imports
-a newly written module, stops a blocked script, times out a loop and verifies
-a subsequent run.
+Pass the actual Studio executable as the first argument. The check verifies
+the engine identity and standard modules, imports a newly written module,
+reads a PNG, rejects invalid output, stops a blocked script, times out a loop
+and verifies a subsequent run. To also test the real plotting stack, pass a
+package directory as a second argument. This check requires NumPy 2.4.4,
+Matplotlib and their dependencies. It plots an array and checks that
+`savefig("figure.png")` produced an image the worker accepted.

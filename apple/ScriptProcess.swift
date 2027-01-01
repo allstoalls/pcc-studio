@@ -1,6 +1,7 @@
 #if os(macOS)
 import Foundation
 import Darwin
+import ImageIO
 
 // Ordinary Run gets a private process. Console and debugger requests need
 // the persistent bridge. Neither mode grants isolation from the user's files.
@@ -8,6 +9,26 @@ import Darwin
 final class ScriptProcess {
     private var active: Process?
     private var cancelled = false
+    private(set) var figure: Data?
+
+    // Capture an explicit image result before the worker directory is released.
+    // Refuse links, oversized files and excessive decoded pixel counts.
+    static func readFigure(in directory: URL) -> Data? {
+        let file = directory.appendingPathComponent("figure.png")
+        guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+              info.isRegularFile == true, info.isSymbolicLink != true,
+              let stream = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? stream.close() }
+        guard let data = try? stream.read(upToCount: 16 * 1024 * 1024 + 1),
+              data.count <= 16 * 1024 * 1024,
+              let image = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetType(image) as String? == "public.png",
+              let fields = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [String: Any],
+              let w = fields[kCGImagePropertyPixelWidth as String] as? Int,
+              let h = fields[kCGImagePropertyPixelHeight as String] as? Int,
+              (1...8192).contains(w), (1...8192).contains(h), w * h <= 24000000 else { return nil }
+        return data
+    }
     private var timeout: Task<Void, Never>?
     private var directory: URL?
     private let executable: URL
@@ -19,6 +40,7 @@ final class ScriptProcess {
         guard active == nil, source.utf8.count <= 1048576 else {
             throw CocoaError(.fileWriteFileExists)
         }
+        figure = nil
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent("studio-" + UUID().uuidString)
         try fm.createDirectory(at: folder, withIntermediateDirectories: false,
@@ -34,6 +56,10 @@ final class ScriptProcess {
             child.executableURL = executable
             child.arguments = ["--studio-file", program.path] + paths
             child.currentDirectoryURL = folder
+            var environment = ProcessInfo.processInfo.environment
+            environment["MPLBACKEND"] = "Agg"
+            environment["MPLCONFIGDIR"] = folder.appendingPathComponent("plot-config").path
+            child.environment = environment
             child.standardInput = FileHandle.nullDevice
             child.standardOutput = output
             child.standardError = output
@@ -56,7 +82,12 @@ final class ScriptProcess {
                         text = String(decoding: data, as: UTF8.self)
                     }
                     let valid = process.terminationReason == .exit && process.terminationStatus == 0
-                    if !valid && text.isEmpty { text = "Python worker exited unexpectedly." }
+                    if valid { self.figure = Self.readFigure(in: folder) }
+                    if process.terminationReason == .uncaughtSignal {
+                        text += "\nPCC worker terminated by signal \(process.terminationStatus)."
+                    } else if !valid && text.isEmpty {
+                        text = "PCC worker exited with status \(process.terminationStatus)."
+                    }
                     completion(text, valid ? 0 : 1)
                 }
             }

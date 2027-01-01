@@ -4,13 +4,40 @@ Use this file as a compiler entry with pcc-gui's module directory on PCC_PACKAGE
 The dynamic library is bundled with the app and contains only the UI host.
 """
 
+# Dynamically entered programs have no static import graph of their own.
+# Link the standard library providers into the executable so the ordinary
+# importer can find them even in an empty workspace.
+import atexit
+import collections.abc
+import contextlib
+import dataclasses
+import difflib
+import functools
 import gc
+import gzip
+import inspect
+import itertools
 import json
+import locale
+import logging
 import math
+import numbers
+import operator
 import os
+import pathlib
+import pprint
+import re
+import shlex
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
+import traceback
+import types
+import warnings
+import weakref
 
 import pcc_gui_kit
 from pcc_studio_session import StudioSession, debug_snapshot

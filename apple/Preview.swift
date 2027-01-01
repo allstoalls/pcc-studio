@@ -150,22 +150,32 @@ struct ResultPreview: View {
 
     var body: some View {
         Group {
-            if let data = Series(model.preview) { report(data) }
-            else if !model.preview.isEmpty {
-                ScrollView {
-                    Text(model.preview).font(.system(size: 17, design: .monospaced)).lineSpacing(6)
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .topLeading)
-                }
-            } else if model.running { ProgressView("Running locally…") }
-            else {
-                ContentUnavailableView(model.lastSource == nil ? "Ready to run" : "No output",
-                    systemImage: "play.rectangle", description: Text("Print text or a two-column table to see it here."))
-            }
+            #if os(macOS)
+            if let image = model.figure {
+                Image(nsImage: image).resizable().scaledToFit().accessibilityLabel("Script figure")
+            } else { output }
+            #else
+            output
+            #endif
         }
         .padding(compact ? 16 : 26)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.background, in: RoundedRectangle(cornerRadius: compact ? 19 : 0))
         .overlay(RoundedRectangle(cornerRadius: 19).stroke(.secondary.opacity(compact ? 0.14 : 0)))
         .onChange(of: model.name) { _, _ in table = false; column = false; selected = nil }
+    }
+
+    @ViewBuilder private var output: some View {
+        if let data = Series(model.preview) { report(data) }
+        else if !model.preview.isEmpty {
+            ScrollView {
+                Text(model.preview).font(.system(size: 17, design: .monospaced)).lineSpacing(6)
+                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        } else if model.running { ProgressView("Running locally…") }
+        else {
+            ContentUnavailableView(model.lastSource == nil ? "Ready to run" : "No output",
+                systemImage: "play.rectangle", description: Text("Print text or a two-column table to see it here."))
+        }
     }
 }
