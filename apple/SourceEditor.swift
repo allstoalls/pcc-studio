@@ -214,6 +214,9 @@ struct NativeEditor: NSViewRepresentable {
         view.isAutomaticSpellingCorrectionEnabled = false
         view.isAutomaticTextReplacementEnabled = false
         view.isContinuousSpellCheckingEnabled = false
+        view.isGrammarCheckingEnabled = false
+        view.isAutomaticTextCompletionEnabled = false
+        if #available(macOS 15.0, *) { view.writingToolsBehavior = .none }
         view.isHorizontallyResizable = true
         view.maxSize = NSSize(width: 1e7, height: 1e7)
         view.textContainer?.widthTracksTextView = false
@@ -297,6 +300,8 @@ struct NativeEditor: UIViewRepresentable {
         view.tintColor = .systemMint
         view.autocapitalizationType = .none
         view.autocorrectionType = .no
+        view.spellCheckingType = .no
+        if #available(iOS 18.0, *) { view.writingToolsBehavior = .none }
         view.smartQuotesType = .no
         view.smartDashesType = .no
         view.font = .monospacedSystemFont(ofSize: 15, weight: .regular)

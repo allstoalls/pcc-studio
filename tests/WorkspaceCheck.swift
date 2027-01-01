@@ -36,6 +36,9 @@ struct WorkspaceCheck {
         let view = first.view!
         precondition(view is CodeTextView)
         precondition(window.makeFirstResponder(view))
+        precondition(!view.isGrammarCheckingEnabled && !view.isContinuousSpellCheckingEnabled)
+        precondition(!view.isAutomaticSpellingCorrectionEnabled && !view.isAutomaticTextCompletionEnabled)
+        if #available(macOS 15.0, *) { precondition(view.writingToolsBehavior == .none) }
         let range = NSRange(location: 0, length: 5)
         view.insertText("echo", replacementRange: range)
         view.breakUndoCoalescing()
