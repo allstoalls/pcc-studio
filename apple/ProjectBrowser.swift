@@ -10,24 +10,32 @@ struct ProjectTree {
 
     private var children = [String: [Row]]()
 
-    init(_ paths: [String]) {
-        var known = Set<String>()
-        for file in paths {
-            if Task.isCancelled { break }
-            let parts = file.split(separator: "/")
-            var parent = ""
-            for (depth, part) in parts.enumerated() {
-                let path = parent.isEmpty ? String(part) : parent + "/" + part
-                if known.insert(path).inserted {
-                    children[parent, default: []].append(Row(id: path, label: String(part),
-                        folder: depth < parts.count - 1, depth: depth))
-                }
-                parent = path
-            }
+    static func entries(in root: URL, folder: String) throws -> [Row] {
+        let directory = folder.isEmpty ? root : root.appendingPathComponent(folder, isDirectory: true)
+        guard directory.standardizedFileURL.path == directory.resolvingSymlinksInPath().path else {
+            throw CocoaError(.fileReadNoPermission)
         }
-        for key in Array(children.keys) {
-            children[key]?.sort { $0.folder == $1.folder ? $0.label < $1.label : $0.folder }
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isRegularFileKey]
+        let urls = try FileManager.default.contentsOfDirectory(at: directory,
+            includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+        let depth = folder.split(separator: "/").count
+        var rows = [Row]()
+        for url in urls {
+            try Task.checkCancellation()
+            let name = url.lastPathComponent
+            guard !ProjectPaths.ignored.contains(name), let attrs = try? url.resourceValues(forKeys: keys),
+                  attrs.isSymbolicLink != true else { continue }
+            let path = folder.isEmpty ? name : folder + "/" + name
+            let isFolder = attrs.isDirectory == true
+            guard isFolder || (attrs.isRegularFile == true && ProjectPaths.allowed(path)) else { continue }
+            rows.append(Row(id: path, label: name, folder: isFolder, depth: depth))
         }
+        return rows.sorted { $0.folder == $1.folder ? $0.label < $1.label : $0.folder }
+    }
+
+    func loaded(_ folder: String) -> Bool { children[folder] != nil }
+    mutating func publish(_ rows: [Row], in folder: String) {
+        children[folder] = rows
     }
 
     func visible(_ expanded: Set<String>) -> [Row] {
@@ -61,7 +69,8 @@ struct ProjectBrowser: View {
                 let active = row.id == model.name && !model.example
                 Button {
                     if row.folder {
-                        if !expanded.insert(row.id).inserted { expanded.remove(row.id) }
+                        if expanded.insert(row.id).inserted { model.expand(row.id) }
+                        else { expanded.remove(row.id) }
                     } else { model.choose(row.id); selected() }
                 } label: {
                     HStack(spacing: 5) {
@@ -80,7 +89,11 @@ struct ProjectBrowser: View {
             }
         }.onChange(of: model.name, initial: true) { _, name in
             let parts = name.split(separator: "/")
-            for length in 1..<max(1, parts.count) { expanded.insert(parts.prefix(length).joined(separator: "/")) }
+            for length in 1..<max(1, parts.count) {
+                let folder = parts.prefix(length).joined(separator: "/")
+                expanded.insert(folder)
+                model.expand(folder)
+            }
         }
     }
 }

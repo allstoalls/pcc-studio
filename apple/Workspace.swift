@@ -62,7 +62,7 @@ final class StudioModel: ObservableObject {
     @Published var files = [String]()
     @Published var projectRoot: URL?
     @Published var loadingFiles = false
-    @Published var tree = ProjectTree([])
+    @Published var tree = ProjectTree()
     @Published var showProjectPicker = false
     @Published var showFilePicker = false
     private var externalFiles = [String: URL]()
@@ -75,7 +75,7 @@ final class StudioModel: ObservableObject {
     @Published var revealID = UUID()
     private var navigator: ProjectNavigator?
     private var navigationTask: Task<Void, Never>?
-    private var fileTask: Task<Void, Never>?
+    private var folderJobs = [String: Task<Void, Never>]()
     private var grant: URL?
     @Published var layout = DocumentLayout() { didSet { scheduleLayoutSave() } }
     @Published var editor = EditorState()
@@ -481,7 +481,8 @@ final class StudioModel: ObservableObject {
     func shutdown() {
         shuttingDown = true
         navigationTask?.cancel()
-        fileTask?.cancel()
+        for job in folderJobs.values { job.cancel() }
+        folderJobs.removeAll()
         grant?.stopAccessingSecurityScopedResource()
         grant = nil
         releaseFiles()
@@ -785,7 +786,8 @@ extension StudioModel {
             problem = "Choose a readable project directory."
             return
         }
-        fileTask?.cancel()
+        for job in folderJobs.values { job.cancel() }
+        folderJobs.removeAll()
         layoutTask?.cancel()
         releaseFiles()
         grant?.stopAccessingSecurityScopedResource()
@@ -794,6 +796,7 @@ extension StudioModel {
         projectRoot = root
         clearDocument()
         files = []
+        tree = ProjectTree()
         libraries = []
         index = ProjectIndex()
         documents = [:]
@@ -817,18 +820,25 @@ extension StudioModel {
     }
 
     private func startCatalog(_ root: URL) {
-        fileTask?.cancel()
-        loadingFiles = true
-        fileTask = Task { [weak self] in
-            let job = Task.detached(priority: .utility) {
-                let names = ProjectPaths.list(root)
-                return (names, ProjectTree(names))
-            }
-            let (names, tree) = await withTaskCancellationHandler(operation: { await job.value }, onCancel: { job.cancel() })
+        expand("", refresh: true)
+    }
+
+    func expand(_ path: String, refresh: Bool = false) {
+        guard let root = projectRoot, refresh || !tree.loaded(path), folderJobs[path] == nil else { return }
+        if path.isEmpty { loadingFiles = true }
+        folderJobs[path] = Task { [weak self] in
+            let job = Task.detached(priority: .userInitiated) { try ProjectTree.entries(in: root, folder: path) }
+            let result = await withTaskCancellationHandler(operation: { await job.result }, onCancel: { job.cancel() })
             guard let self, !Task.isCancelled, self.projectRoot == root else { return }
-            self.files = names
-            self.tree = tree
-            self.loadingFiles = false
+            self.folderJobs[path] = nil
+            if path.isEmpty { self.loadingFiles = false }
+            switch result {
+            case .success(let rows):
+                self.tree.publish(rows, in: path)
+                self.files = Array(Set(self.files + rows.filter { !$0.folder }.map(\.id))).sorted()
+            case .failure(let error):
+                self.problem = error.localizedDescription
+            }
         }
     }
 

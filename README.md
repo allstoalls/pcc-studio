@@ -20,7 +20,9 @@ to its location. Import Copy makes a separate workspace document. Opening
 a document never runs it. Start directly in a project with
 `open -a "PCC Studio" --args --project /path/to/project`.
 
-The navigator lists Python files and stubs in the background. Hidden
+The navigator lists only the opened folder. Expanding a subfolder reads
+one more level on demand. The filter searches loaded Python filenames.
+Definition navigation resolves target paths before expansion. Hidden
 folders, linked paths, build trees, environments and vendored projects
 are skipped. A definition lookup reads the current buffer and the specific
 source modules it needs, with a bounded in-memory cache. Open buffers

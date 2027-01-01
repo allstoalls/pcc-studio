@@ -248,6 +248,7 @@ struct StudioView: View {
             if model.projectRoot != nil && model.name.isEmpty {
                 ContentUnavailableView("Select a Python file", systemImage: "folder",
                     description: Text("Choose a script in the project navigator."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 EditorWorkspace(model: model, compact: compact, finding: $find)
             }
@@ -295,7 +296,7 @@ struct StudioView: View {
                     navigator.frame(width: 210)
                     Divider()
                 }
-                pane(compact, bounds.size.height).frame(maxWidth: .infinity)
+                pane(compact, bounds.size.height).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }.onChange(of: compact) { _, _ in compactConsole = false }
         }
         #if os(iOS)

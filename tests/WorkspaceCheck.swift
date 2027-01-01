@@ -108,6 +108,9 @@ struct WorkspaceCheck {
     static func checkNavigation(folder: URL, defaults: UserDefaults) throws {
         let project = folder.appendingPathComponent("source", isDirectory: true)
         try FileManager.default.createDirectory(at: project.appendingPathComponent("pkg"), withIntermediateDirectories: true)
+        let nested = project.appendingPathComponent("pkg/deep/more", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try "pass".write(to: nested.appendingPathComponent("ignored_until_expanded.py"), atomically: true, encoding: .utf8)
         let main = "from pkg.mod import calculate\nprint(calculate(3))\n"
         let helper = "def calculate(n):\n    return n + 1\n"
         try main.write(to: project.appendingPathComponent("main.py"), atomically: true, encoding: .utf8)
@@ -122,6 +125,12 @@ struct WorkspaceCheck {
         model.definition()
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         precondition(model.name == "pkg/mod.py" && model.backStack.last?.range == position)
+        precondition(model.tree.loaded("") && !model.tree.loaded("pkg"))
+        precondition(!model.files.contains("pkg/deep/more/ignored_until_expanded.py"))
+        model.expand("pkg")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        precondition(model.tree.loaded("pkg") && !model.tree.loaded("pkg/deep"))
+        precondition(model.tree.visible(["pkg"]).map(\.id).contains("pkg/deep"))
         precondition(model.pendingLocation?.range == (helper as NSString).range(of: "calculate"))
         model.editor.showIR = true
         model.jump(model.backStack.last!, direction: -1)
