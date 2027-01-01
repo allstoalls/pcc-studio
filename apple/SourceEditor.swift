@@ -36,12 +36,12 @@ enum PythonText {
         return ns.lineRange(for: NSRange(location: pos, length: 0))
     }
 
-    static func suggestions(_ text: String, _ selection: NSRange) -> (String, [String]) {
+    static func suggestions(_ text: String, _ selection: NSRange, symbols: [String]) -> (String, [String]) {
         guard selection.length == 0, selection.location <= text.utf16.count else { return ("", []) }
         let head = (text as NSString).substring(to: selection.location)
         let prefix = String(head.reversed().prefix(while: { $0.isLetter || $0.isNumber || $0 == "_" }).reversed())
         if prefix.isEmpty { return ("", []) }
-        let choices = Set(words + builtins + outline(text).map(\.name))
+        let choices = Set(words + builtins + outline(text).map(\.name) + symbols)
         return (prefix, Array(choices.filter { $0 != prefix && $0.hasPrefix(prefix) }.sorted().prefix(5)))
     }
 }
@@ -250,6 +250,7 @@ struct SourceEditor: View {
     @State private var query = ""
     @State private var replacement = ""
     @State private var noMatch = false
+    @State private var symbols = false
     private var text: NSString { model.source as NSString }
 
     private func go(_ line: Int) {
@@ -270,6 +271,12 @@ struct SourceEditor: View {
                     Button(item.name + "  ·  " + String(item.line)) { go(item.line) }
                 }
             }.fixedSize()
+            Button {
+                if model.save() { symbols = true }
+            } label: {
+                Image(systemName: "scope")
+            }.accessibilityLabel("Project definitions, references and rename")
+                .keyboardShortcut("t", modifiers: [.command, .shift]).disabled(model.running)
             Spacer()
             Text("Ln \(model.cursor)").font(.caption.monospacedDigit())
             Button("Find", systemImage: "magnifyingglass") { finding.toggle() }.keyboardShortcut("f")
@@ -302,6 +309,12 @@ struct SourceEditor: View {
     var body: some View {
         VStack(spacing: 0) {
             tools
+            if let diagnostic = model.diagnostic, let line = model.diagnosticLine {
+                Button { go(line) } label: {
+                    Label("Line \(line)  ·  " + diagnostic, systemImage: "exclamationmark.triangle")
+                        .font(.caption).lineLimit(2)
+                }.buttonStyle(.plain).foregroundStyle(.orange).padding(6)
+            }
             if finding {
                 HStack {
                     TextField("Find", text: $query).onSubmit(next)
@@ -316,7 +329,7 @@ struct SourceEditor: View {
             }
             HStack(spacing: 0) { gutter; NativeEditor(model: model, state: state) }
                 .background(Color(red: 0.085, green: 0.102, blue: 0.165))
-            let suggestions = PythonText.suggestions(model.source, state.selection)
+            let suggestions = PythonText.suggestions(model.source, state.selection, symbols: model.index.symbols)
             if !suggestions.1.isEmpty && !model.running {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
@@ -327,6 +340,12 @@ struct SourceEditor: View {
                 }.frame(height: 40)
             }
         }.environment(\.colorScheme, .dark).background(Color(red: 0.12, green: 0.14, blue: 0.22))
+            .sheet(isPresented: $symbols) {
+                let range = state.selection
+                let word = NSMaxRange(range) <= text.length && range.length < 128 ? text.substring(with: range) : ""
+                ProjectTools(model: model, query: ProjectIndex.valid(word) ? word : "")
+            }
+            .onChange(of: model.source, initial: true) { _, _ in model.scheduleCheck() }
             .onChange(of: state.selection) { _, selection in
                 model.cursor = text.substring(to: min(selection.location, text.length)).components(separatedBy: "\n").count
             }

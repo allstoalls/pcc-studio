@@ -5,6 +5,16 @@ import Foundation
 public func startCheck(_ unused: UnsafeMutableRawPointer?) -> Int32 {
     let host = StudioBridge.shared
     var tree = MountedSurface()
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    do {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try "value = [42]\n".write(to: folder.appendingPathComponent("studio_fixture.py"),
+                                   atomically: true, encoding: .utf8)
+    } catch { return 9 }
+    func project(_ source: String) -> String {
+        let data = try! JSONSerialization.data(withJSONObject: ["source": source, "paths": [folder.path]])
+        return String(decoding: data, as: UTF8.self)
+    }
     let cases: [(Int64, String, String, Int64)] = [
         (0, "print('世界', 6 * 7)", "世界 42\n", 0),
         (1, "x = [21]", "", 0),
@@ -14,7 +24,12 @@ public func startCheck(_ unused: UnsafeMutableRawPointer?) -> Int32 {
         (0, "while True:\n    pass", "", 2),
         (2, "", "", 0),
         (3, "a = 14\nb = 3\nprint(a * b)", "42\n", 0),
-        (0, "print('recovered')", "recovered\n", 0)
+        (0, "print('recovered')", "recovered\n", 0),
+        (4, "raise ValueError(9)", "", 0),
+        (16, project("import studio_fixture as f\nprint(f.value)"), "[42]\n", 0),
+        (17, project("import studio_fixture as f; f.value.append(3)"), "", 0),
+        (17, project("f.value"), "[42, 3]\n", 0),
+        (16, project("import studio_fixture as f\nprint(f.value)"), "[42]\n", 0)
     ]
     var lines: [Int] = []
     host.configure([2]) { line, snapshot in
@@ -26,6 +41,7 @@ public func startCheck(_ unused: UnsafeMutableRawPointer?) -> Int32 {
         if index == cases.count {
             guard lines == [2, 3] else { exit(8) }
             host.close()
+            try? FileManager.default.removeItem(at: folder)
             NSLog("Studio engine checks passed")
             exit(0)
         }

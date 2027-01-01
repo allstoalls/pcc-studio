@@ -76,3 +76,36 @@ def test_debugger_sees_live_frames_and_exception_location():
     assert session.run("x = 1\nraise ValueError(x)", cancelled=lambda: False) == "Error"
     assert 'File "main.py", line 2' in session.output.value
     session.close()
+
+
+def test_local_imports_are_fresh_for_runs_and_stable_in_the_console(tmp_path):
+    source = tmp_path / "project_helpers.py"
+    source.write_text("values = [21]\n")
+    session = StudioSession(3)
+    previous = sys.path
+    paths = [str(tmp_path)]
+    session.run_project("import project_helpers as x; x.values.append(42)", paths, True)
+    session.run_project("import project_helpers as y; print(x is y, y.values)", paths, True)
+    assert session.output.value == "True [21, 42]\n"
+    session.run_project("import project_helpers as y; print(y.values)", paths)
+    assert session.output.value == "[21]\n"
+    session.reset()
+    session.run_project("import project_helpers as y; print(y.values)", paths, True)
+    assert session.output.value == "[21]\n"
+    assert sys.path is previous and "project_helpers" not in sys.modules
+    session.close()
+
+
+def test_static_check_never_executes_and_debug_snapshot_bounds_user_values():
+    from pcc_studio_session import debug_snapshot
+    session = StudioSession(7)
+    session.check("raise SystemExit(4)")
+    assert session.status.value == "Ready" and not session.output.value
+    session.check("value = 1\nif :")
+    assert session.status.value == "Error" and session.output.value.startswith("2\n")
+    frames = []
+    source = "def double(n):\n    items = [1, 2, 3]\n    return n * 2\nprint(double(21))"
+    session.run(source, debugger=lambda frame: frames.append(debug_snapshot(frame)))
+    assert any("↳ double · 3" in frame and "↳ <module> · 4" in frame
+               and "list(3) [1, 2, 3]" in frame for frame in frames)
+    session.close()

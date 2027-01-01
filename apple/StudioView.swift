@@ -6,6 +6,7 @@ struct StudioView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.colorScheme) private var scheme
     @State private var drawer = false
+    @State private var environment = false
     @State private var sidebar = true
     @State private var importing = false
     @State private var exporting = false
@@ -89,15 +90,20 @@ struct StudioView: View {
                     }
                 }
             }
+            Button {
+                if drawer { drawer = false }
+                environment = true
+            } label: {
             HStack(spacing: 11) {
                 Image(systemName: "cpu").font(.title3)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Local engine").font(.system(size: 13, weight: .semibold))
+                    Text("Environment").font(.system(size: 13, weight: .semibold))
                     Text("PCC  ·  arm64").font(.system(size: 11, design: .monospaced)).foregroundStyle(.white.opacity(0.58))
                 }
                 Spacer()
                 Circle().fill(model.running ? .orange : .mint).frame(width: 8, height: 8)
             }.padding(13).background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+            }.buttonStyle(.plain).disabled(model.running).keyboardShortcut(",")
         }.padding(14).background(navy).foregroundStyle(.white).environment(\.colorScheme, .dark)
     }
 
@@ -234,13 +240,7 @@ struct StudioView: View {
                 }.padding(7).foregroundStyle(.red)
             }
             if let line = model.pausedLine {
-                HStack {
-                    Text("Paused at \(line)").fontWeight(.semibold)
-                    ScrollView(.horizontal) {
-                        Text(model.variables.replacingOccurrences(of: "\n", with: "     "))
-                            .font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
-                    }
-                }.frame(height: 36).padding(.horizontal, 12).background(.yellow.opacity(0.14))
+                DebugPanel(model: model, line: line)
             }
             if !model.bundled && !model.tabs.isEmpty && model.showingSource && !compactConsole { tabStrip }
             if compactConsole && compact && !model.bundled {
@@ -270,6 +270,7 @@ struct StudioView: View {
         #endif
         .tint(accent).onAppear { model.open() }
         .sheet(isPresented: $drawer) { navigator.frame(minWidth: 300) }
+        .sheet(isPresented: $environment) { RuntimeTools(model: model) }
         .onChange(of: phase) { _, next in if next != .active { _ = model.save() } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.sourceCode, .plainText]) { model.importFile($0) }
         .fileExporter(isPresented: $exporting, document: SourceFile(model.source),

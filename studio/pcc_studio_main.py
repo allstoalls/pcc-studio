@@ -5,12 +5,15 @@ The dynamic library is bundled with the app and contains only the UI host.
 """
 
 import gc
+import json
 import math
+import os
 import sys
 import threading
+import time
 
 import pcc_gui_kit
-from pcc_studio_session import StudioSession, variables
+from pcc_studio_session import StudioSession, debug_snapshot
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_obj, c_ptr, c_rawptr, extern
 from pcc.unsafe import (
     call_i32_ptr1, call_void_ptr1, cstr, dynamic_library_open,
@@ -83,7 +86,7 @@ def serve(address: int):
         step = library_call(ptr_to_int(trace), line, 0, -1, 0, 0, 0, 0, 0)
         if step <= 0:
             return step < 0
-        snapshot = variables(frame)
+        snapshot = debug_snapshot(frame)
         size = byte_count(snapshot)
         address = utf8(snapshot)
         return library_call(ptr_to_int(trace), line, address, size, 0, 0, 0, 0, 0) < 0
@@ -99,7 +102,17 @@ def serve(address: int):
                     session.reset()
                 else:
                     source = new_text(load_ptr(request, 0), load_i64(request, 8))
-                    if mode == 3:
+                    if mode >= 16:
+                        payload = json.loads(source)
+                        session.run_project(payload["source"], payload["paths"], mode == 17,
+                                            cancelled, pause if mode == 19 else None)
+                    elif mode == 4:
+                        session.check(source)
+                    elif mode == 5:
+                        session.publish("Ready", sys.platform + "\n" + "\n".join(sorted(
+                            name for name in sys.modules if not name.startswith("_")
+                            and not name.startswith("pcc_") and "." not in name)))
+                    elif mode == 3:
                         session.run(source, False, cancelled, pause)
                     else:
                         session.run(source, mode == 1, cancelled)
@@ -130,9 +143,16 @@ def open_host():
 
 
 def main():
-    if len(sys.argv) > 2 and sys.argv[1] == "--run":
+    if len(sys.argv) > 2 and sys.argv[1] in ("--run", "--studio-file"):
+        source = sys.argv[2]
+        if sys.argv[1] == "--studio-file":
+            with open(source, "r", encoding="utf-8") as stream:
+                source = stream.read()
         session = StudioSession(0)
-        session.run(sys.argv[2])
+        if sys.argv[1] == "--studio-file":
+            session.run_project(source, sys.argv[3:], cancelled=lambda: False)
+        else:
+            session.run(source, cancelled=lambda: False)
         print(session.output.value, end="")
         ok = session.status.value == "Finished"
         session.close()

@@ -12,11 +12,13 @@ final class StudioBridge: @unchecked Sendable {
     private var stops = Set<Int>()
     private var waiting = false
     private var step = false
+    private var deadline = Double.infinity
     private var pauseHandler: ((Int, String) -> Void)?
     private var completion: ((Data, Int64) -> Void)?
     static let capacity = 160 * 1024
 
-    func submit(_ source: String, mode: Int64, done: @escaping (Data, Int64) -> Void) -> Bool {
+    func submit(_ source: String, mode: Int64, seconds: Int = 60,
+                done: @escaping (Data, Int64) -> Void) -> Bool {
         condition.lock()
         defer { condition.unlock() }
         guard !closed, pending == nil, active == nil, source.utf8.count <= 1024 * 1024 else { return false }
@@ -33,6 +35,7 @@ final class StudioBridge: @unchecked Sendable {
         pending = memory
         completion = done
         stopped = false
+        deadline = ProcessInfo.processInfo.systemUptime + Double(seconds)
         condition.signal()
         return true
     }
@@ -98,16 +101,18 @@ final class StudioBridge: @unchecked Sendable {
             text = String(decoding: UnsafeRawBufferPointer(start: buffer, count: length), as: UTF8.self)
         }
         waiting = true
+        let suspended = ProcessInfo.processInfo.systemUptime
         let snapshot = text
         DispatchQueue.main.async { handler(line, snapshot) }
         while waiting && !closed && !stopped { condition.wait() }
+        deadline += ProcessInfo.processInfo.systemUptime - suspended
         return closed || stopped ? -1 : 0
     }
 
     func cancelled() -> Bool {
         condition.lock()
         defer { condition.unlock() }
-        return stopped
+        return stopped || (!waiting && ProcessInfo.processInfo.systemUptime >= deadline)
     }
 
     func close() {

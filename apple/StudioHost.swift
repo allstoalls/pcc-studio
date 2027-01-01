@@ -8,5 +8,5 @@ public func studioStart(_ unused: UnsafeMutableRawPointer?) -> Int32 {
                             size: CGSize(width: 1160, height: 765),
                             minimum: CGSize(width: 660, height: 555),
                             save: { model.save() },
-                            shutdown: { StudioBridge.shared.close() }).run()
+                            shutdown: { model.shutdown() }).run()
 }

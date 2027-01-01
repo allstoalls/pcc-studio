@@ -75,6 +75,25 @@ final class StudioModel: ObservableObject {
     @Published var jumpLine: Int?
     @Published var errorLine: Int?
     @Published var cursor = 1
+    @Published var runLimit = 60
+    @Published var index = ProjectIndex()
+    @Published var diagnostic: String?
+    @Published var diagnosticLine: Int?
+    @Published var watches = [String]()
+    @Published var libraries = [String]()
+    @Published var librariesEnabled = true
+    @Published var runtimeModules = [String]()
+    @Published var inspecting = false
+    private var queuedRun: (Int64, String, String)?
+    private var analysis: Task<Void, Never>?
+    private var libraryFolder: URL { folder.appendingPathComponent("Libraries", isDirectory: true) }
+    private var projectPaths: [String] {
+        guard !example, !bundled, !check else { return [] }
+        return [folder.path] + (librariesEnabled && !libraries.isEmpty ? [libraryFolder.path] : [])
+    }
+    #if os(macOS)
+    private let process = ScriptProcess(executable: Bundle.main.executableURL!)
+    #endif
     private var savedBreakpoints: [String: Set<Int>] = [:]
     private var mounted = MountedSurface()
     private let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -97,6 +116,7 @@ final class StudioModel: ObservableObject {
         if check { show(Example.all[0]); return }
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            librariesEnabled = UserDefaults.standard.object(forKey: "useLibraries") as? Bool ?? true
             try refresh()
             let last = UserDefaults.standard.string(forKey: "lastDocument") ?? ""
             if files.contains(last) { try read(last) }
@@ -107,6 +127,10 @@ final class StudioModel: ObservableObject {
     private func refresh() throws {
         files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
             .filter { $0.hasSuffix(".py") }.sorted()
+        if FileManager.default.fileExists(atPath: libraryFolder.path) {
+            libraries = try FileManager.default.contentsOfDirectory(atPath: libraryFolder.path)
+                .filter { $0.hasSuffix(".py") }.sorted()
+        }
     }
 
     private func read(_ filename: String) throws {
@@ -122,6 +146,9 @@ final class StudioModel: ObservableObject {
     }
 
     private func resetView() {
+        diagnostic = nil
+        diagnosticLine = nil
+        analysis?.cancel()
         savedBreakpoints[name] = breakpoints
         breakpoints = []
         errorLine = nil
@@ -158,7 +185,7 @@ final class StudioModel: ObservableObject {
         }
     }
 
-    func add(_ value: String = "") {
+    func add(_ value: String = "", preferredName: String = "") {
         guard save() else { return }
         resetView()
         example = false
@@ -166,6 +193,10 @@ final class StudioModel: ObservableObject {
         var n = 1
         while files.contains("script\(n).py") { n += 1 }
         name = "script\(n).py"
+        if preferredName.hasSuffix(".py"), !files.contains(preferredName),
+           preferredName == (preferredName as NSString).lastPathComponent {
+            name = preferredName
+        }
         source = value
         _ = save()
     }
@@ -178,7 +209,7 @@ final class StudioModel: ObservableObject {
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
             guard data.count <= 1024 * 1024, let value = String(data: data, encoding: .utf8)
             else { problem = "Choose a UTF-8 Python file up to 1 MiB."; return }
-            add(value)
+            add(value, preferredName: url.lastPathComponent)
         } catch { problem = error.localizedDescription }
     }
 
@@ -219,6 +250,10 @@ final class StudioModel: ObservableObject {
     }
 
     func submit(_ mode: Int64 = 0) {
+        if inspecting {
+            queuedRun = (mode, name, mode == 1 ? line : source)
+            return
+        }
         let script = mode == 0 || mode == 3
         guard !running, !script || save() else { return }
         let request = script ? source : (mode == 1 ? line : "")
@@ -235,15 +270,12 @@ final class StudioModel: ObservableObject {
         }
         errorLine = nil
         let start = Date()
-        let accepted = StudioBridge.shared.submit(request, mode: mode) { [weak self] data, result in
+        let complete: (String, Int64) -> Void = { [weak self] text, result in
             guard let self else { return }
             self.running = false
             self.pausedLine = nil
             self.elapsed = String(format: "%.0f ms", Date().timeIntervalSince(start) * 1000)
-            do {
-                guard result != 3 else { throw MountError.malformed }
-                try self.mounted.apply(data)
-                let text = self.mounted.consoleText
+            if result != 3 {
                 if script {
                     self.preview = text
                     self.lastSource = request
@@ -257,11 +289,42 @@ final class StudioModel: ObservableObject {
                     self.console = String((self.console + separator + ">>> " + request + "\n" + text).suffix(64000))
                 } else { self.console = text }
                 self.status = result == 1 ? "Error" : (result == 2 ? "Stopped" : (mode == 2 ? "Ready" : "Finished"))
-            } catch {
+            } else {
                 self.status = "Error"
                 self.problem = "The Python engine returned an invalid display update."
             }
             if self.check { NSLog("STUDIO_CHECK %@ %d", self.status, self.runs) }
+        }
+        var accepted = false
+        #if os(macOS)
+        if mode == 0 {
+            guard request.utf8.count <= 1048576 else { problem = "Scripts are limited to 1 MiB."; return }
+            do {
+                try process.run(request, seconds: runLimit, paths: projectPaths, completion: complete)
+                accepted = true
+            } catch { problem = error.localizedDescription; return }
+        }
+        #endif
+        if !accepted {
+            var message = request
+            var wireMode = mode
+            if mode != 2 && !projectPaths.isEmpty {
+                guard let bytes = try? JSONEncoder().encode(ProjectRun(source: request, paths: projectPaths)),
+                      let text = String(data: bytes, encoding: .utf8) else {
+                    problem = "Cannot prepare the project request."
+                    return
+                }
+                message = text
+                wireMode += 16
+            }
+            accepted = StudioBridge.shared.submit(message, mode: wireMode, seconds: runLimit) { [weak self] data, result in
+                guard let self else { return }
+                do {
+                    guard result != 3 else { throw MountError.malformed }
+                    try self.mounted.apply(data)
+                    complete(self.mounted.consoleText, result)
+                } catch { complete("", 3) }
+            }
         }
         if accepted {
             running = true
@@ -274,7 +337,18 @@ final class StudioModel: ObservableObject {
 
     func stop() {
         status = "Stopping"
+        #if os(macOS)
+        process.stop()
+        #endif
         StudioBridge.shared.cancel()
+    }
+
+    func shutdown() {
+        analysis?.cancel()
+        #if os(macOS)
+        process.close()
+        #endif
+        StudioBridge.shared.close()
     }
 
     func resume(_ step: Bool) {
@@ -282,4 +356,97 @@ final class StudioModel: ObservableObject {
         status = "Running"
         StudioBridge.shared.resume(singleStep: step)
     }
+
+    func searchProject() async {
+        let directory = folder, names = files, file = name, text = source
+        let job = Task.detached(priority: .userInitiated) {
+            ProjectIndex(folder: directory, names: names, current: file, source: text)
+        }
+        let result = await withTaskCancellationHandler(operation: { await job.value },
+                                                       onCancel: { job.cancel() })
+        if !Task.isCancelled && name == file && text == source { index = result }
+    }
+
+    func applyRename(_ updates: [String: String]) throws {
+        guard !example, !running, !check, !bundled, index.files[name] == source else {
+            throw ProjectError.conflict
+        }
+        saving?.cancel()
+        try index.apply(updates, in: folder)
+        if let changed = updates[name] { source = changed }
+        index = ProjectIndex()
+        scheduleCheck()
+    }
+
+    func scheduleCheck() {
+        analysis?.cancel()
+        diagnostic = nil
+        diagnosticLine = nil
+        guard !bundled, !running else { return }
+        analysis = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(420)) } catch { return }
+            guard let self, !self.running, !Task.isCancelled else { return }
+            await self.searchProject()
+            if !Task.isCancelled { self.inspect(4) }
+        }
+    }
+
+    func inspect(_ mode: Int64) {
+        guard !running, !inspecting, mode == 4 || mode == 5 else { return }
+        let text = source, file = name
+        inspecting = StudioBridge.shared.submit(mode == 4 ? text : "", mode: mode) { [weak self] data, result in
+            guard let self else { return }
+            self.inspecting = false
+            defer {
+                if let (next, previous, request) = self.queuedRun {
+                    self.queuedRun = nil
+                    if previous == self.name && request == (next == 1 ? self.line : self.source) {
+                        self.submit(next)
+                    }
+                }
+            }
+            do {
+                try self.mounted.apply(data)
+                let value = self.mounted.consoleText
+                if mode == 5 {
+                    self.runtimeModules = value.components(separatedBy: "\n")
+                } else if self.source == text && self.name == file {
+                    let lines = value.components(separatedBy: "\n")
+                    self.diagnosticLine = result == 1 ? Int(lines.first ?? "") : nil
+                    self.diagnostic = result == 1 ? lines.dropFirst().joined(separator: " ") : nil
+                }
+            } catch { self.problem = "Unable to inspect this script." }
+        }
+    }
+
+    func enableLibraries(_ enabled: Bool) {
+        librariesEnabled = enabled
+        if !check { UserDefaults.standard.set(enabled, forKey: "useLibraries") }
+        submit(2)
+    }
+
+    func installModule(_ url: URL) throws {
+        let module = url.deletingPathExtension().lastPathComponent
+        guard url.pathExtension == "py", ProjectIndex.valid(module),
+              !PythonText.words.contains(module), !libraries.contains(url.lastPathComponent),
+              !files.contains(url.lastPathComponent), !runtimeModules.contains(module),
+              !running, !check, !bundled else { throw ProjectError.invalidName }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        let bytes = try input.read(upToCount: 1048577) ?? Data()
+        guard bytes.count <= 1048576, String(data: bytes, encoding: .utf8) != nil else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        try FileManager.default.createDirectory(at: libraryFolder, withIntermediateDirectories: true)
+        try bytes.write(to: libraryFolder.appendingPathComponent(url.lastPathComponent), options: .withoutOverwriting)
+        try refresh()
+        enableLibraries(true)
+    }
+}
+
+private struct ProjectRun: Encodable {
+    let source: String
+    let paths: [String]
 }

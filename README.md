@@ -17,19 +17,29 @@ evaluator. It does not load CPython or use a server.
   console to drop the names shared across console submissions.
 - Print a header and two comma-separated columns, one unique label and one
   number per row, to preview a chart. Other output appears as text.
-- Choose Code to edit. Find uses Command-F. The outline lists functions
-  and classes. Suggestions use keywords, builtins and declarations in the
-  file. They do not infer types across packages.
+- Choose Code to edit. Find uses Command-F. Command-Shift-T opens project
+  symbols. Select an identifier first to show its definitions and other
+  occurrences. Suggestions include project declarations. Syntax checks
+  compile without executing a script. They do not check inferred types.
+- Review individual occurrences before renaming. The index uses spelling,
+  skips strings and comments, and can match unrelated scopes. It scans
+  at most 4 MiB of project text with a 40,000-token cap per file.
+  A file changed after preview blocks the update.
+- Open Environment to inspect loaded modules, set the run time limit or
+  install a trusted, single-file Python module. Scripts saved in the same
+  workspace can import each other by module name. Changing the library
+  setting resets the console. This build has no package resolver.
 - Select a line number for a breakpoint. Start debugging with Command-Shift-D.
   With no breakpoints the first executable line pauses. Continue, step or
-  stop using the toolbar. Variables display simple values and the types of
-  other objects.
+  stop using the toolbar. Add a watch by variable name. The debugger
+  displays a bounded preview of values and main-script stack frames.
 
-Run only trusted programs. The local worker shares the app's process,
-files and permissions. Fresh globals do not isolate imported modules.
-Cancellation uses Python trace events and cannot preempt a blocking native
-call. Only linked library modules are available. There is no automatic
-package download.
+Run only trusted programs. On Mac, Run starts a private copy of the PCC
+executable. Stop and the time limit can terminate a blocked script.
+Debug, console and iOS runs share the app process and stop cooperatively
+on Python trace events. They cannot interrupt a blocking native call.
+The time limit excludes debugger pauses. All modes share the user's file
+permissions. A separate worker provides no security sandbox.
 
 ## Local build
 
@@ -73,4 +83,9 @@ Run `uv run pytest -x tests` for host references. The native engine can run
 source passed to its `--run` argument. The separate [engine check](tests/EngineCheck.swift)
 exercises the compiled worker across real request and result buffers,
 including interruption, recovery and stepping. It replaces the UI host in
-a test bundle only.
+a test bundle only. For the Mac process check, compile
+`apple/StudioBridge.swift`, `apple/ScriptProcess.swift` and
+`tests/WorkerCheck.swift` together with `xcrun swiftc -parse-as-library`.
+Pass the actual Studio executable as the first argument. The check imports
+a newly written module, stops a blocked script, times out a loop and verifies
+a subsequent run.
