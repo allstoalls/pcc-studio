@@ -154,7 +154,18 @@ a test bundle only. For the Mac process check, compile
 Pass the actual Studio executable as the first argument. The check verifies
 the engine identity and standard modules, imports a newly written module,
 reads a PNG, rejects invalid output, stops a blocked script, times out a loop
-and verifies a subsequent run. To also test the real plotting stack, pass a
-package directory as a second argument. This check requires NumPy 2.4.4,
-Matplotlib and their dependencies. It plots an array and checks that
-`savefig("figure.png")` produced an image the worker accepted.
+and verifies a subsequent run. It checks extension discovery without loading
+a binary. To locate a failing import, run the checks below in order.
+`ENGINE` is the Mac app executable. The site paths must be absolute.
+
+```sh
+./WorkerCheck "$ENGINE" --super
+./WorkerCheck "$ENGINE" --numpy "$NUMPY_SITE"
+./WorkerCheck "$ENGINE" "$NUMPY_SITE" "$PLOT_SITE"
+```
+
+Each command includes the preceding checks. The first adds a singleton
+using zero-argument `super().__new__`. The second imports NumPy 2.4.4 and
+adds one to an array. The last plots an array using Matplotlib and checks
+that the worker accepted the image from `savefig("figure.png")`. If both
+packages are installed together, pass just that site for the last check.

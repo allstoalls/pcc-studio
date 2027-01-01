@@ -32,8 +32,19 @@ struct WorkerCheck {
             }
         }
         try await check("from worker_fixture import times\nprint('世界', times(21))", 0, "世界 42")
+        let native = "_studio_native.pcc3-pcc_native-macosx_12_0_arm64.so"
+        for name in [native, "_studio_foreign.cpython-315-darwin.so",
+                     "_studio_wrong.pcc3-pcc_native-macosx_12_0_x86_64.so"] {
+            try Data().write(to: library.appendingPathComponent(name))
+        }
         try await check("""
             import sys, os, difflib, collections.abc, typing, atexit
+            import importlib.util
+            from importlib.machinery import PathFinder
+            spec = PathFinder.find_spec("_studio_native", sys.path)
+            assert spec is not None and spec.origin.endswith("/\(native)")
+            assert importlib.util.find_spec("_studio_wrong") is None
+            assert importlib.util.find_spec("_studio_foreign") is None
             print(sys.implementation.name, os.environ.get("MPLBACKEND"))
             """, 0, "pcc Agg")
         let png = Data(base64Encoded:
@@ -58,7 +69,31 @@ struct WorkerCheck {
         precondition(worker.figure == nil)
         print("PCC worker, image transport and recovery checks passed")
         if CommandLine.arguments.count > 2 {
-            let site = CommandLine.arguments[2]
+            try await check("""
+                class Token:
+                    cached = None
+                    def __new__(cls):
+                        if cls.cached is None:
+                            cls.cached = super().__new__(cls)
+                        return cls.cached
+                print(Token() is Token())
+                """, 0, "True")
+            print("Dynamic super().__new__ check passed")
+            let args = Array(CommandLine.arguments.dropFirst(2))
+            if args == ["--super"] { return }
+            let onlyNumPy = args[0] == "--numpy"
+            let sites = onlyNumPy ? Array(args.dropFirst()) : args
+            guard !sites.isEmpty, sites.allSatisfy({ $0.hasPrefix("/") }) else {
+                print("Supply absolute package directories")
+                exit(2)
+            }
+            try await check("""
+                import numpy as np
+                assert np.__version__ == "2.4.4", np.__version__
+                print("Array", (np.array([1, 2, 3]) + 1).tolist())
+                """, 0, "Array [2, 3, 4]", limit: 60, extraPaths: sites)
+            print("NumPy 2.4.4 worker check passed")
+            if onlyNumPy { return }
             try await check("""
                 import sys
                 assert sys.implementation.name == "pcc"
@@ -69,7 +104,7 @@ struct WorkerCheck {
                 plt.plot(x, x * x)
                 plt.savefig("figure.png")
                 print("Plotted", np.__version__)
-                """, 0, "Plotted 2.4.4", limit: 60, extraPaths: [site])
+                """, 0, "Plotted 2.4.4", limit: 60, extraPaths: sites)
             precondition(worker.figure != nil)
             print("NumPy and Matplotlib worker check passed")
         }

@@ -15,6 +15,8 @@ import difflib
 import functools
 import gc
 import gzip
+import importlib.machinery
+import importlib.util
 import inspect
 import itertools
 import json
